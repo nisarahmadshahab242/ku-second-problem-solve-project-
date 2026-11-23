@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect, type FormEvent } from "react";
+import { useState, useEffect, type FormEvent } from "react";
 import { useApp } from "../contexts/AppContext";
 import { useToast } from "../contexts/ToastContext";
 import { useI18n } from "../contexts/I18nContext";
@@ -85,28 +85,45 @@ export default function Contracts() {
   const { lang } = useI18n();
   
   const [contracts, setContracts] = useState<ApiContract[]>([]);
+  const [statsContracts, setStatsContracts] = useState<ApiContract[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [meta, setMeta] = useState({ page: 1, pageSize: 5, total: 0, totalPages: 1 });
 
   const [q, setQ] = useState("");
+  const [debouncedQ, setDebouncedQ] = useState("");
   const [tier, setTier] = useState<"all" | ContractTier>("all");
   const [status, setStatus] = useState<"all" | ContractStatus>("all");
   const [currentPage, setCurrentPage] = useState(1);
+  const [sortBy, setSortBy] = useState<string>("id");
+  const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
   const itemsPerPage = 5;
 
   const [editing, setEditing] = useState<ApiContract | null>(null);
   const [viewing, setViewing] = useState<ApiContract | null>(null);
   const [creating, setCreating] = useState(false);
 
-  const fetchContracts = async () => {
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedQ(q), 400);
+    return () => clearTimeout(t);
+  }, [q]);
+
+  const fetchContracts = async (page = currentPage) => {
     try {
       setLoading(true);
       setError(null);
-      const data = await contractsApi.list({ 
-        q: q || undefined,
-        status: status !== "all" ? status : undefined
+      const { data, meta: m } = await contractsApi.listPaged({
+        page,
+        pageSize: itemsPerPage,
+        q: debouncedQ || undefined,
+        status: status !== "all" ? status : undefined,
+        tier: tier !== "all" ? tier : undefined,
+        sortBy,
+        sortDir,
       });
       setContracts(data);
+      setMeta(m);
+      setCurrentPage(m.page);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load contracts');
       console.error('Contracts fetch error:', err);
@@ -116,31 +133,18 @@ export default function Contracts() {
   };
 
   useEffect(() => {
-    fetchContracts();
-  }, []);
-
-  const filtered = useMemo(() => {
-    return contracts.filter((c) => {
-      if (tier !== "all" && getTierFromAmount(c.amount) !== tier) return false;
-      if (status !== "all" && c.status !== status) return false;
-      if (q) {
-        const s = q.toLowerCase();
-        const company = data.companies.find((x) => String(x.id) === String(c.company_id));
-        if (!c.title.toLowerCase().includes(s) && !c.contract_no.toLowerCase().includes(s) && !company?.name.toLowerCase().includes(s))
-          return false;
-      }
-      return true;
-    });
-  }, [contracts, data, q, tier, status]);
-
-  const totalPages = Math.ceil(filtered.length / itemsPerPage);
-  const paginatedData = filtered.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage);
+    fetchContracts(1);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [debouncedQ, status, tier, sortBy, sortDir]);
 
   useEffect(() => {
-    setCurrentPage(1);
-  }, [q, tier, status]);
+    contractsApi.listPaged({ pageSize: 100 }).then(({ data }) => setStatsContracts(data)).catch(() => {});
+  }, []);
 
-  const totalValue = filtered.reduce((s, c) => s + (Number(c.amount) || 0), 0);
+  const paginatedData = contracts;
+  const totalPages = meta.totalPages || 1;
+
+  const totalValue = statsContracts.reduce((s, c) => s + (Number(c.amount) || 0), 0);
 
   const getCurrencySymbol = (currency: string) => {
     switch (currency) {
@@ -155,7 +159,7 @@ export default function Contracts() {
       {/* Tier summary cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         {(["tier1", "tier2", "tier3", "tier4"] as const).map((t) => {
-          const list = contracts.filter((c) => getTierFromAmount(c.amount) === t);
+          const list = statsContracts.filter((c) => getTierFromAmount(c.amount) === t);
           const sum = list.reduce((s, c) => s + (Number(c.amount) || 0), 0);
           const tones = { tier1: "from-emerald-500 to-emerald-600", tier2: "from-blue-500 to-blue-600", tier3: "from-amber-500 to-amber-600", tier4: "from-red-500 to-red-600" };
           const active = tier === t;
@@ -195,11 +199,11 @@ export default function Contracts() {
           <Button onClick={() => setCreating(true)} icon={<span>＋</span>}>{lang === "en" ? "New contract" : lang === "ps" ? "نوی قرارداد" : "قرارداد جدید"}</Button>
         </div>
         <div className="mt-3 text-xs text-slate-500 dark:text-slate-400 flex items-center gap-4">
-          <span>{lang === "en" ? `Showing ${paginatedData.length} of ${filtered.length} contracts (Page ${currentPage} of ${totalPages})` :
-                lang === "ps" ? `ښودل ${paginatedData.length} له ${filtered.length} قراردادونو څخه (پاڼه ${currentPage} له ${totalPages})` :
-                `نمایش ${paginatedData.length} از ${filtered.length} قرارداد (صفحه ${currentPage} از ${totalPages})`}</span>
+          <span>{lang === "en" ? `Showing ${paginatedData.length} of ${meta.total} contracts (Page ${currentPage} of ${totalPages})` :
+                lang === "ps" ? `ښودل ${paginatedData.length} له ${meta.total} قراردادونو څخه (پاڼه ${currentPage} له ${totalPages})` :
+                `نمایش ${paginatedData.length} از ${meta.total} قرارداد (صفحه ${currentPage} از ${totalPages})`}</span>
           <span>·</span>
-          <span>{lang === "en" ? "Total value:" : lang === "ps" ? "مجموعي ارزښت:" : "ارزش کل:"} <strong className="text-slate-700 dark:text-slate-300">{getCurrencySymbol(filtered.length > 0 ? filtered[0].currency : 'USD')}{Math.floor(totalValue).toLocaleString()}</strong></span>
+          <span>{lang === "en" ? "Total value:" : lang === "ps" ? "مجموعي ارزښت:" : "ارزش کل:"} <strong className="text-slate-700 dark:text-slate-300">{getCurrencySymbol(statsContracts.length > 0 ? statsContracts[0].currency : 'USD')}{Math.floor(totalValue).toLocaleString()}</strong></span>
         </div>
       </Card>
 
@@ -287,26 +291,29 @@ export default function Contracts() {
                 <Button
                   size="sm"
                   variant="secondary"
-                  onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
+                  onClick={() => fetchContracts(Math.max(1, currentPage - 1))}
                   disabled={currentPage === 1}
                 >
                   {lang === "en" ? "Previous" : lang === "ps" ? "مخکینی" : "قبلی"}
                 </Button>
-                {Array.from({ length: totalPages }, (_, i) => i + 1).map(page => (
-                  <Button
-                    key={page}
-                    size="sm"
-                    variant={currentPage === page ? "primary" : "ghost"}
-                    onClick={() => setCurrentPage(page)}
-                    className="min-w-[32px]"
-                  >
-                    {page}
-                  </Button>
-                ))}
+                {Array.from({ length: Math.min(totalPages, 7) }, (_, i) => {
+                  const page = totalPages <= 7 ? i + 1 : currentPage <= 4 ? i + 1 : currentPage >= totalPages - 3 ? totalPages - 6 + i : currentPage - 3 + i;
+                  return (
+                    <Button
+                      key={page}
+                      size="sm"
+                      variant={currentPage === page ? "primary" : "ghost"}
+                      onClick={() => fetchContracts(page)}
+                      className="min-w-[32px]"
+                    >
+                      {page}
+                    </Button>
+                  );
+                })}
                 <Button
                   size="sm"
                   variant="secondary"
-                  onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
+                  onClick={() => fetchContracts(Math.min(totalPages, currentPage + 1))}
                   disabled={currentPage === totalPages}
                 >
                   {lang === "en" ? "Next" : lang === "ps" ? "راتلونکی" : "بعدی"}

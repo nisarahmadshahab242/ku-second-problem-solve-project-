@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\OrderItem;
 use App\Models\ProcurementOrder;
+use App\Support\TableQuery;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
 
@@ -38,16 +39,13 @@ class ProcurementOrderController extends Controller
             $query->where('company_id', $request->input('company_id'));
         }
 
-        $size = min(max((int) $request->input('pageSize', 25), 1), 100);
-        $orders = $query->orderByDesc('id')->paginate($size);
+        $size = TableQuery::pageSize($request);
+        TableQuery::applySort($query, $request, ['id', 'order_no', 'title', 'status', 'priority', 'amount', 'requested_date', 'required_date', 'created_at']);
+        $orders = $query->paginate($size);
 
         return response()->json([
             'data' => $orders->items(),
-            'meta' => [
-                'page' => $orders->currentPage(),
-                'pageSize' => $orders->perPage(),
-                'total' => $orders->total(),
-            ],
+            'meta' => TableQuery::meta($orders),
         ]);
     }
 

@@ -56,8 +56,8 @@ export default function ListOfOffices() {
             setLoading(true);
             setError(null);
             const [categoriesData, officesData] = await Promise.all([
-                officeCategoriesApi.list(),
-                officesApi.list()
+                officeCategoriesApi.list({ pageSize: 100 } as never),
+                officesApi.list({ pageSize: 100 } as never)
             ]);
             setOfficeCategories(categoriesData);
             setOffices(officesData);

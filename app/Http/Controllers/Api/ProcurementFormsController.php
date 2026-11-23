@@ -13,18 +13,69 @@ use App\Models\EvaluationBidder;
 use App\Models\EvaluationBidderPrice;
 use App\Models\EvaluationCommitteeMember;
 use App\Models\FormSubmission;
+use App\Models\M3Form;
+use App\Models\M3Item;
 use App\Models\M3HForm;
 use App\Models\M3HItem;
+use App\Support\TableQuery;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
 class ProcurementFormsController extends Controller
 {
-    // RFQ Forms
-    public function rfqIndex()
+    /**
+     * Apply shared table operations to a form query: trashed listing,
+     * free-text search, status filter and whitelisted sorting.
+     */
+    private function applyFormQuery($query, Request $request, array $searchColumns, array $sortable, array $statuses = []): void
     {
-        $rfqForms = RfqForm::with(['items', 'createdBy'])->get();
-        return response()->json(['data' => $rfqForms]);
+        if ($request->boolean('trashed')) {
+            $query->onlyTrashed()->orderByDesc('deleted_at');
+            return;
+        }
+
+        if ($term = trim((string) $request->input('q', ''))) {
+            $query->where(function ($w) use ($searchColumns, $term) {
+                foreach ($searchColumns as $col) {
+                    $w->orWhere($col, 'like', "%{$term}%");
+                }
+            });
+        }
+
+        if ($request->filled('status') && (empty($statuses) || in_array($request->input('status'), $statuses, true))) {
+            $query->where('status', $request->input('status'));
+        }
+
+        TableQuery::applySort($query, $request, $sortable);
+    }
+
+    /** Standard paginated response shape used by the forms pages. */
+    private function formPage($query, Request $request)
+    {
+        $perPage = min(max((int) $request->input('per_page', $request->input('pageSize', 25)), 1), 100);
+        $page = $query->paginate($perPage);
+
+        return response()->json([
+            'data' => $page->items(),
+            'pagination' => [
+                'current_page' => $page->currentPage(),
+                'last_page' => $page->lastPage(),
+                'per_page' => $page->perPage(),
+                'total' => $page->total(),
+            ],
+        ]);
+    }
+
+    // RFQ Forms
+    public function rfqIndex(Request $request)
+    {
+        $query = RfqForm::with(['items', 'createdBy']);
+        $this->applyFormQuery($query, $request,
+            ['number', 'to_company', 'requesting_department', 'submission_office', 'purpose'],
+            ['id', 'number', 'issue_date', 'deadline', 'status', 'total_amount', 'created_at'],
+            ['draft', 'submitted', 'approved']
+        );
+        return $this->formPage($query, $request);
     }
 
     public function rfqStore(Request $request)
@@ -156,22 +207,13 @@ class ProcurementFormsController extends Controller
     // M2 Forms
     public function m2Index(Request $request)
     {
-        $perPage = $request->input('per_page', 7);
-        $page = $request->input('page', 1);
-
-        $m2Forms = M2Form::with(['requestRows', 'createdBy'])
-            ->orderBy('created_at', 'desc')
-            ->paginate($perPage, ['*'], 'page', $page);
-
-        return response()->json([
-            'data' => $m2Forms->items(),
-            'pagination' => [
-                'current_page' => $m2Forms->currentPage(),
-                'last_page' => $m2Forms->lastPage(),
-                'per_page' => $m2Forms->perPage(),
-                'total' => $m2Forms->total(),
-            ]
-        ]);
+        $query = M2Form::with(['requestRows', 'createdBy']);
+        $this->applyFormQuery($query, $request,
+            ['serial_number', 'requester_person', 'requester_branch', 'request_number', 'purchase_from', 'description'],
+            ['id', 'serial_number', 'date', 'request_number', 'total_amount', 'commitment_amount', 'status', 'created_at'],
+            ['draft', 'submitted', 'approved', 'rejected', 'cancelled']
+        );
+        return $this->formPage($query, $request);
     }
 
     public function m2Store(Request $request)
@@ -332,10 +374,15 @@ class ProcurementFormsController extends Controller
     }
 
     // Evaluation Forms
-    public function evaluationIndex()
+    public function evaluationIndex(Request $request)
     {
-        $evalForms = EvaluationForm::with(['items', 'bidders.prices', 'committeeMembers', 'createdBy'])->get();
-        return response()->json(['data' => $evalForms]);
+        $query = EvaluationForm::with(['items', 'bidders.prices', 'committeeMembers', 'createdBy']);
+        $this->applyFormQuery($query, $request,
+            ['reference_number', 'title'],
+            ['id', 'reference_number', 'title', 'date', 'total_amount', 'status', 'created_at'],
+            ['draft', 'submitted', 'approved']
+        );
+        return $this->formPage($query, $request);
     }
 
     public function evaluationStore(Request $request)
@@ -553,10 +600,20 @@ class ProcurementFormsController extends Controller
     }
 
     // Form Submissions (Archive)
-    public function submissionsIndex()
+    public function submissionsIndex(Request $request)
     {
-        $submissions = FormSubmission::with('createdBy')->get();
-        return response()->json(['data' => $submissions]);
+        $query = FormSubmission::with('createdBy');
+        $this->applyFormQuery($query, $request,
+            ['submission_id', 'title', 'reference_number', 'form_type'],
+            ['id', 'submission_id', 'form_type', 'title', 'date', 'total_amount', 'status', 'created_at'],
+            ['draft', 'submitted', 'approved']
+        );
+
+        if ($request->filled('form_type') && ! $request->boolean('trashed')) {
+            $query->where('form_type', $request->input('form_type'));
+        }
+
+        return $this->formPage($query, $request);
     }
 
     public function submissionStore(Request $request)
@@ -610,25 +667,238 @@ class ProcurementFormsController extends Controller
         return response()->noContent();
     }
 
+    // M-3 Forms (بیع اجاره)
+    public function m3Index(Request $request)
+    {
+        $query = M3Form::with(['items', 'createdBy']);
+        $this->applyFormQuery($query, $request,
+            ['number', 'ministry_organization', 'purchase_request_number', 'contractor_id_number', 'delivery_place'],
+            ['id', 'number', 'issue_date', 'total_rent', 'status', 'created_at'],
+            ['draft', 'submitted', 'approved', 'rejected', 'cancelled']
+        );
+        return $this->formPage($query, $request);
+    }
+
+    public function m3Store(Request $request)
+    {
+        try {
+            $validated = $request->validate([
+                'number' => 'required|string|unique:m3_forms,number',
+                'ministry_organization' => 'nullable|string',
+                'issue_date' => 'required|date',
+                'purchase_request_number' => 'nullable|string',
+                'contractor_id_number' => 'nullable|string',
+                'org_code' => 'nullable|string',
+                'project_code' => 'nullable|string',
+                'program_code' => 'nullable|string',
+                'fund_code' => 'nullable|string',
+                'type_code' => 'nullable|string',
+                'classification_code' => 'nullable|string',
+                'delivery_date' => 'nullable|date',
+                'delivery_place' => 'nullable|string',
+                'total_rent' => 'required|numeric|min:0',
+                'benefit_determination' => 'nullable|string',
+                'benefit_accessible' => 'sometimes|boolean',
+                'lease_conditions_exist' => 'sometimes|boolean',
+                'receipt_report_date' => 'nullable|date',
+                'receipt_report_number' => 'nullable|string',
+                'procurement_dept_signature' => 'nullable|string',
+                'procurement_dept_date' => 'nullable|date',
+                'registry_dept_signature' => 'nullable|string',
+                'registry_dept_date' => 'nullable|date',
+                'authorized_officer_signature' => 'nullable|string',
+                'authorized_officer_date' => 'nullable|date',
+                'contractor_signature' => 'nullable|string',
+                'contractor_date' => 'nullable|date',
+                'financial_controller_signature' => 'nullable|string',
+                'financial_controller_date' => 'nullable|date',
+                'remarks' => 'nullable|string',
+                'status' => 'sometimes|in:draft,submitted,approved,rejected,cancelled',
+                'items' => 'sometimes|array',
+                'items.*.description' => 'required|string',
+                'items.*.type_code' => 'nullable|string',
+                'items.*.classification_code' => 'nullable|string',
+                'items.*.code' => 'nullable|string',
+                'items.*.quantity' => 'required|numeric|min:0',
+                'items.*.unit' => 'required|string',
+                'items.*.rent_per_unit' => 'required|numeric|min:0',
+                'items.*.total_rent_value' => 'required|numeric|min:0',
+            ]);
+
+            return DB::transaction(function () use ($validated, $request) {
+                $m3Form = M3Form::create([
+                    'number' => $validated['number'],
+                    'ministry_organization' => $validated['ministry_organization'] ?? null,
+                    'issue_date' => $validated['issue_date'],
+                    'purchase_request_number' => $validated['purchase_request_number'] ?? null,
+                    'contractor_id_number' => $validated['contractor_id_number'] ?? null,
+                    'org_code' => $validated['org_code'] ?? null,
+                    'project_code' => $validated['project_code'] ?? null,
+                    'program_code' => $validated['program_code'] ?? null,
+                    'fund_code' => $validated['fund_code'] ?? null,
+                    'type_code' => $validated['type_code'] ?? null,
+                    'classification_code' => $validated['classification_code'] ?? null,
+                    'delivery_date' => $validated['delivery_date'] ?? null,
+                    'delivery_place' => $validated['delivery_place'] ?? null,
+                    'total_rent' => $validated['total_rent'],
+                    'benefit_determination' => $validated['benefit_determination'] ?? null,
+                    'benefit_accessible' => $validated['benefit_accessible'] ?? false,
+                    'lease_conditions_exist' => $validated['lease_conditions_exist'] ?? false,
+                    'receipt_report_date' => $validated['receipt_report_date'] ?? null,
+                    'receipt_report_number' => $validated['receipt_report_number'] ?? null,
+                    'procurement_dept_signature' => $validated['procurement_dept_signature'] ?? null,
+                    'procurement_dept_date' => $validated['procurement_dept_date'] ?? null,
+                    'registry_dept_signature' => $validated['registry_dept_signature'] ?? null,
+                    'registry_dept_date' => $validated['registry_dept_date'] ?? null,
+                    'authorized_officer_signature' => $validated['authorized_officer_signature'] ?? null,
+                    'authorized_officer_date' => $validated['authorized_officer_date'] ?? null,
+                    'contractor_signature' => $validated['contractor_signature'] ?? null,
+                    'contractor_date' => $validated['contractor_date'] ?? null,
+                    'financial_controller_signature' => $validated['financial_controller_signature'] ?? null,
+                    'financial_controller_date' => $validated['financial_controller_date'] ?? null,
+                    'remarks' => $validated['remarks'] ?? null,
+                    'status' => $validated['status'] ?? 'draft',
+                    'created_by' => $request->user()->id,
+                ]);
+
+                if (isset($validated['items']) && is_array($validated['items']) && count($validated['items']) > 0) {
+                    foreach ($validated['items'] as $index => $item) {
+                        M3Item::create([
+                            'm3_form_id' => $m3Form->id,
+                            'line_no' => $item['line_no'] ?? ($index + 1),
+                            'description' => $item['description'] ?? '',
+                            'type_code' => $item['type_code'] ?? null,
+                            'classification_code' => $item['classification_code'] ?? null,
+                            'code' => $item['code'] ?? null,
+                            'quantity' => $item['quantity'] ?? 0,
+                            'unit' => $item['unit'] ?? '',
+                            'rent_per_unit' => $item['rent_per_unit'] ?? 0,
+                            'total_rent_value' => $item['total_rent_value'] ?? 0,
+                        ]);
+                    }
+                }
+
+                return response()->json(['data' => $m3Form->load('items')], 201);
+            });
+        } catch (\Exception $e) {
+            return response()->json(['error' => $e->getMessage()], 500);
+        }
+    }
+
+    public function m3Show($id)
+    {
+        $m3Form = M3Form::with(['items', 'createdBy'])->findOrFail($id);
+        return response()->json(['data' => $m3Form, 'items' => $m3Form->items]);
+    }
+
+    public function m3Update(Request $request, $id)
+    {
+        try {
+            $m3Form = M3Form::findOrFail($id);
+
+            $validated = $request->validate([
+                'number' => 'sometimes|string|unique:m3_forms,number,' . $id,
+                'ministry_organization' => 'nullable|string',
+                'issue_date' => 'sometimes|date',
+                'purchase_request_number' => 'nullable|string',
+                'contractor_id_number' => 'nullable|string',
+                'org_code' => 'nullable|string',
+                'project_code' => 'nullable|string',
+                'program_code' => 'nullable|string',
+                'fund_code' => 'nullable|string',
+                'type_code' => 'nullable|string',
+                'classification_code' => 'nullable|string',
+                'delivery_date' => 'nullable|date',
+                'delivery_place' => 'nullable|string',
+                'total_rent' => 'sometimes|numeric|min:0',
+                'benefit_determination' => 'nullable|string',
+                'benefit_accessible' => 'sometimes|boolean',
+                'lease_conditions_exist' => 'sometimes|boolean',
+                'receipt_report_date' => 'nullable|date',
+                'receipt_report_number' => 'nullable|string',
+                'procurement_dept_signature' => 'nullable|string',
+                'procurement_dept_date' => 'nullable|date',
+                'registry_dept_signature' => 'nullable|string',
+                'registry_dept_date' => 'nullable|date',
+                'authorized_officer_signature' => 'nullable|string',
+                'authorized_officer_date' => 'nullable|date',
+                'contractor_signature' => 'nullable|string',
+                'contractor_date' => 'nullable|date',
+                'financial_controller_signature' => 'nullable|string',
+                'financial_controller_date' => 'nullable|date',
+                'remarks' => 'nullable|string',
+                'status' => 'sometimes|in:draft,submitted,approved,rejected,cancelled',
+                'items' => 'sometimes|array',
+                'items.*.description' => 'required|string',
+                'items.*.type_code' => 'nullable|string',
+                'items.*.classification_code' => 'nullable|string',
+                'items.*.code' => 'nullable|string',
+                'items.*.quantity' => 'required|numeric|min:0',
+                'items.*.unit' => 'required|string',
+                'items.*.rent_per_unit' => 'required|numeric|min:0',
+                'items.*.total_rent_value' => 'required|numeric|min:0',
+            ]);
+
+            return DB::transaction(function () use ($m3Form, $validated) {
+                $m3Form->update($validated);
+
+                if (isset($validated['items']) && is_array($validated['items'])) {
+                    $m3Form->items()->delete();
+
+                    foreach ($validated['items'] as $index => $item) {
+                        M3Item::create([
+                            'm3_form_id' => $m3Form->id,
+                            'line_no' => $item['line_no'] ?? ($index + 1),
+                            'description' => $item['description'] ?? '',
+                            'type_code' => $item['type_code'] ?? null,
+                            'classification_code' => $item['classification_code'] ?? null,
+                            'code' => $item['code'] ?? null,
+                            'quantity' => $item['quantity'] ?? 0,
+                            'unit' => $item['unit'] ?? '',
+                            'rent_per_unit' => $item['rent_per_unit'] ?? 0,
+                            'total_rent_value' => $item['total_rent_value'] ?? 0,
+                        ]);
+                    }
+                }
+
+                return response()->json(['data' => $m3Form->load('items')]);
+            });
+        } catch (\Exception $e) {
+            return response()->json(['error' => $e->getMessage()], 500);
+        }
+    }
+
+    public function m3Destroy($id)
+    {
+        $m3Form = M3Form::findOrFail($id);
+        $m3Form->delete();
+        return response()->noContent();
+    }
+
+    public function m3Restore($id)
+    {
+        $m3Form = M3Form::withTrashed()->findOrFail($id);
+        $m3Form->restore();
+        return response()->json(['data' => $m3Form->load('items')]);
+    }
+
+    public function m3ForceDelete($id)
+    {
+        $m3Form = M3Form::withTrashed()->findOrFail($id);
+        $m3Form->forceDelete();
+        return response()->noContent();
+    }
+
     // M-3 (H) Forms (بیع مطلق)
     public function m3hIndex(Request $request)
     {
-        $perPage = $request->input('per_page', 7);
-        $page = $request->input('page', 1);
-
-        $m3hForms = M3HForm::with(['items', 'createdBy'])
-            ->orderBy('created_at', 'desc')
-            ->paginate($perPage, ['*'], 'page', $page);
-
-        return response()->json([
-            'data' => $m3hForms->items(),
-            'pagination' => [
-                'current_page' => $m3hForms->currentPage(),
-                'last_page' => $m3hForms->lastPage(),
-                'per_page' => $m3hForms->perPage(),
-                'total' => $m3hForms->total(),
-            ]
-        ]);
+        $query = M3HForm::with(['items', 'createdBy']);
+        $this->applyFormQuery($query, $request,
+            ['order_number', 'purchasing_ministry', 'purchase_request_number', 'delivery_place'],
+            ['id', 'order_number', 'issue_date', 'total_price', 'status', 'created_at'],
+            ['draft', 'submitted', 'approved', 'rejected', 'cancelled']
+        );
+        return $this->formPage($query, $request);
     }
 
     public function m3hStore(Request $request)
@@ -812,6 +1082,20 @@ class ProcurementFormsController extends Controller
     {
         $m3hForm = M3HForm::findOrFail($id);
         $m3hForm->delete();
+        return response()->noContent();
+    }
+
+    public function m3hRestore($id)
+    {
+        $m3hForm = M3HForm::withTrashed()->findOrFail($id);
+        $m3hForm->restore();
+        return response()->json(['data' => $m3hForm->load('items')]);
+    }
+
+    public function m3hForceDelete($id)
+    {
+        $m3hForm = M3HForm::withTrashed()->findOrFail($id);
+        $m3hForm->forceDelete();
         return response()->noContent();
     }
 }

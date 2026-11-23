@@ -59,9 +59,7 @@ export const trashedApi = {
   },
 
   listProcurementForm: async (formType: string): Promise<TrashedItem[]> => {
-    const response = await api(`/procurement-forms/${formType}`);
-    const allItems = Array.isArray(response) ? response : response?.data || [];
-    // Filter only trashed items
-    return allItems.filter((item: any) => item.deleted_at !== null);
+    const response = await api(`/procurement-forms/${formType}?trashed=1&per_page=100`);
+    return Array.isArray(response) ? response : response?.data || [];
   },
 };

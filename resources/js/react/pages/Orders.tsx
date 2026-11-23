@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect, type FormEvent } from "react";
+import { useState, useEffect, type FormEvent } from "react";
 import { useApp } from "../contexts/AppContext";
 import { useToast } from "../contexts/ToastContext";
 import { useI18n } from "../contexts/I18nContext";
@@ -7,7 +7,6 @@ import type { Priority, OrderStatus } from "../types";
 import { ordersApi, type ProcurementOrder as ApiOrder } from "../api/orders";
 
 const PRIORITY_TONE = { low: "slate", medium: "blue", high: "amber", urgent: "red" } as const;
-const PRIORITY_RANK: Record<Priority, number> = { urgent: 4, high: 3, medium: 2, low: 1 };
 const STATUS_LABEL = {
   draft: { fa: "مسوده", en: "Draft", tone: "slate" as const },
   pending: { fa: "په تمه", en: "Pending", tone: "amber" as const },
@@ -26,8 +25,10 @@ export default function Orders() {
   const [orders, setOrders] = useState<ApiOrder[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  
+  const [meta, setMeta] = useState({ page: 1, pageSize: 9, total: 0, totalPages: 1 });
+
   const [q, setQ] = useState("");
+  const [debouncedQ, setDebouncedQ] = useState("");
   const [filterPriority, setFilterPriority] = useState<"all" | Priority>("all");
   const [filterStatus, setFilterStatus] = useState<"all" | OrderStatus>("all");
   const [filterCategory, setFilterCategory] = useState<"all" | "retail" | "contract" | "equipment" | "supplies">("all");
@@ -39,17 +40,28 @@ export default function Orders() {
   const [currentPage, setCurrentPage] = useState(1);
   const itemsPerPage = 9;
 
-  const fetchOrders = async () => {
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedQ(q), 400);
+    return () => clearTimeout(t);
+  }, [q]);
+
+  const fetchOrders = async (page = currentPage) => {
     try {
       setLoading(true);
       setError(null);
-      const data = await ordersApi.list({ 
-        q: q || undefined,
+      const { data, meta: m } = await ordersApi.listPaged({
+        page,
+        pageSize: itemsPerPage,
+        q: debouncedQ || undefined,
         status: filterStatus !== "all" ? filterStatus : undefined,
         priority: filterPriority !== "all" ? filterPriority : undefined,
-        category: filterCategory !== "all" ? filterCategory : undefined
+        category: filterCategory !== "all" ? filterCategory : undefined,
+        sortBy: sortByPriority ? "priority_rank" : "id",
+        sortDir: "desc",
       });
       setOrders(data);
+      setMeta(m);
+      setCurrentPage(m.page);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load orders');
       console.error('Orders fetch error:', err);
@@ -59,32 +71,12 @@ export default function Orders() {
   };
 
   useEffect(() => {
-    fetchOrders();
-  }, []);
+    fetchOrders(1);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [debouncedQ, filterPriority, filterStatus, filterCategory, sortByPriority]);
 
-  const filtered = useMemo(() => {
-    let arr = orders.filter((o) => {
-      if (filterPriority !== "all" && o.priority !== filterPriority) return false;
-      if (filterStatus !== "all" && o.status !== filterStatus) return false;
-      if (filterCategory !== "all" && o.category !== filterCategory) return false;
-      if (q) {
-        const s = q.toLowerCase();
-        if (!o.title.toLowerCase().includes(s) && !o.order_no.toLowerCase().includes(s)) return false;
-      }
-      return true;
-    });
-    if (sortByPriority) {
-      arr = [...arr].sort((a, b) => PRIORITY_RANK[b.priority as Priority] - PRIORITY_RANK[a.priority as Priority]);
-    }
-    return arr;
-  }, [orders, q, filterPriority, filterStatus, filterCategory, sortByPriority]);
-
-  const totalPages = Math.ceil(filtered.length / itemsPerPage);
-  const paginatedData = filtered.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage);
-
-  useEffect(() => {
-    setCurrentPage(1);
-  }, [q, filterPriority, filterStatus, filterCategory, sortByPriority]);
+  const paginatedData = orders;
+  const totalPages = meta.totalPages || 1;
 
   return (
     <div className="space-y-5">
@@ -213,26 +205,29 @@ export default function Orders() {
                 <Button
                   size="sm"
                   variant="secondary"
-                  onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
+                  onClick={() => fetchOrders(Math.max(1, currentPage - 1))}
                   disabled={currentPage === 1}
                 >
                   {lang === "en" ? "Previous" : lang === "ps" ? "مخکینی" : "قبلی"}
                 </Button>
-                {Array.from({ length: totalPages }, (_, i) => i + 1).map(page => (
-                  <Button
-                    key={page}
-                    size="sm"
-                    variant={currentPage === page ? "primary" : "ghost"}
-                    onClick={() => setCurrentPage(page)}
-                    className="min-w-[32px]"
-                  >
-                    {page}
-                  </Button>
-                ))}
+                {Array.from({ length: Math.min(totalPages, 7) }, (_, i) => {
+                  const page = totalPages <= 7 ? i + 1 : currentPage <= 4 ? i + 1 : currentPage >= totalPages - 3 ? totalPages - 6 + i : currentPage - 3 + i;
+                  return (
+                    <Button
+                      key={page}
+                      size="sm"
+                      variant={currentPage === page ? "primary" : "ghost"}
+                      onClick={() => fetchOrders(page)}
+                      className="min-w-[32px]"
+                    >
+                      {page}
+                    </Button>
+                  );
+                })}
                 <Button
                   size="sm"
                   variant="secondary"
-                  onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
+                  onClick={() => fetchOrders(Math.min(totalPages, currentPage + 1))}
                   disabled={currentPage === totalPages}
                 >
                   {lang === "en" ? "Next" : lang === "ps" ? "راتلونکی" : "بعدی"}

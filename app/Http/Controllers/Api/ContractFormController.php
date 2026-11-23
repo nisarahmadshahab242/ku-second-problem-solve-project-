@@ -11,6 +11,7 @@ use App\Models\UnitOfMeasure;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use App\Support\TableQuery;
 
 class ContractFormController extends Controller
 {
@@ -18,24 +19,35 @@ class ContractFormController extends Controller
     {
         $query = ContractForm::with(['items.unit', 'company', 'office', 'createdBy'])
             ->where('created_by', Auth::id());
-        
+
+        if ($request->filled('q')) {
+            $term = $request->input('q');
+            $query->where(function ($w) use ($term) {
+                $w->where('customer_name', 'like', "%{$term}%")
+                  ->orWhere('description', 'like', "%{$term}%")
+                  ->orWhere('form_number', 'like', "%{$term}%");
+            });
+        }
+
         if ($request->has('status')) {
             $query->where('status', $request->status);
         }
-        
+
         if ($request->has('company_id')) {
             $query->where('company_id', $request->company_id);
         }
-        
+
         if ($request->has('office_id')) {
             $query->where('office_id', $request->office_id);
         }
-        
-        $forms = $query->orderBy('created_at', 'desc')->paginate(20);
-        
+
+        TableQuery::applySort($query, $request, ['id', 'form_number', 'form_date', 'customer_name', 'status', 'created_at'], 'created_at', 'desc');
+        $forms = $query->paginate(TableQuery::pageSize($request, 20));
+
         return response()->json([
             'success' => true,
-            'data' => $forms
+            'data' => $forms,
+            'meta' => TableQuery::meta($forms)
         ]);
     }
 

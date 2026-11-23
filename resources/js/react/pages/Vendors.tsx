@@ -24,6 +24,10 @@ export default function Vendors() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [q, setQ] = useState("");
+  const [debouncedQ, setDebouncedQ] = useState("");
+  const [meta, setMeta] = useState({ page: 1, pageSize: 8, total: 0, totalPages: 1 });
+  const [sortBy, setSortBy] = useState<string>("id");
+  const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
   const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState<ApiVendor | null>(null);
   const [viewing, setViewing] = useState<ApiVendor | null>(null);
@@ -31,15 +35,28 @@ export default function Vendors() {
   const [currentPage, setCurrentPage] = useState(1);
   const itemsPerPage = 8;
 
-  const fetchVendors = async () => {
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedQ(q), 400);
+    return () => clearTimeout(t);
+  }, [q]);
+
+  const fetchVendors = async (page = currentPage) => {
     try {
       setLoading(true);
       setError(null);
-      const [vendorsData, companiesData] = await Promise.all([
-        vendorsApi.list(),
-        companiesApi.list()
+      const [{ data: vendorsData, meta: m }, companiesData] = await Promise.all([
+        vendorsApi.listPaged({
+          page,
+          pageSize: itemsPerPage,
+          q: debouncedQ || undefined,
+          sortBy,
+          sortDir,
+        }),
+        companiesApi.list({ pageSize: 100 }),
       ]);
       setVendors(vendorsData);
+      setMeta(m);
+      setCurrentPage(m.page);
       setCompanies(companiesData);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load vendors');
@@ -50,21 +67,12 @@ export default function Vendors() {
   };
 
   useEffect(() => {
-    fetchVendors();
-  }, []);
+    fetchVendors(1);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [debouncedQ, sortBy, sortDir]);
 
-  const filtered = vendors.filter((v) => {
-    if (!q) return true;
-    const s = q.toLowerCase();
-    return v.account_no.toLowerCase().includes(s) || (v.tax_id && v.tax_id.toLowerCase().includes(s));
-  });
-
-  const totalPages = Math.ceil(filtered.length / itemsPerPage);
-  const paginatedData = filtered.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage);
-
-  useEffect(() => {
-    setCurrentPage(1);
-  }, [q]);
+  const paginatedData = vendors;
+  const totalPages = meta.totalPages || 1;
 
   return (
     <div className="space-y-5">
@@ -112,7 +120,7 @@ export default function Vendors() {
           <div className="p-4">
             <div className="flex justify-between items-center mb-3">
               <h3 className="font-semibold text-lg text-slate-900 dark:text-slate-100">{lang === "en" ? "Vendor List" : lang === "ps" ? "لیست وېنډرونه" : "لیست فروشندگان"}</h3>
-              <Badge tone="violet">{paginatedData.length} {lang === "en" ? "registered" : lang === "ps" ? "ثبت شوي" : "ثبت شده"}</Badge>
+              <Badge tone="violet">{meta.total} {lang === "en" ? "registered" : lang === "ps" ? "ثبت شوي" : "ثبت شده"}</Badge>
             </div>
             <ol className="list-decimal list-inside space-y-2 max-h-[600px] overflow-y-auto">
               {paginatedData.map((v) => {
@@ -150,26 +158,29 @@ export default function Vendors() {
                 <Button
                   size="sm"
                   variant="secondary"
-                  onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
+                  onClick={() => fetchVendors(Math.max(1, currentPage - 1))}
                   disabled={currentPage === 1}
                 >
                   {lang === "en" ? "Previous" : lang === "ps" ? "مخکینی" : "قبلی"}
                 </Button>
-                {Array.from({ length: totalPages }, (_, i) => i + 1).map(page => (
-                  <Button
-                    key={page}
-                    size="sm"
-                    variant={currentPage === page ? "primary" : "ghost"}
-                    onClick={() => setCurrentPage(page)}
-                    className="min-w-[32px]"
-                  >
-                    {page}
-                  </Button>
-                ))}
+                {Array.from({ length: Math.min(totalPages, 7) }, (_, i) => {
+                  const page = totalPages <= 7 ? i + 1 : currentPage <= 4 ? i + 1 : currentPage >= totalPages - 3 ? totalPages - 6 + i : currentPage - 3 + i;
+                  return (
+                    <Button
+                      key={page}
+                      size="sm"
+                      variant={currentPage === page ? "primary" : "ghost"}
+                      onClick={() => fetchVendors(page)}
+                      className="min-w-[32px]"
+                    >
+                      {page}
+                    </Button>
+                  );
+                })}
                 <Button
                   size="sm"
                   variant="secondary"
-                  onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
+                  onClick={() => fetchVendors(Math.min(totalPages, currentPage + 1))}
                   disabled={currentPage === totalPages}
                 >
                   {lang === "en" ? "Next" : lang === "ps" ? "راتلونکی" : "بعدی"}
@@ -237,26 +248,29 @@ export default function Vendors() {
                 <Button
                   size="sm"
                   variant="secondary"
-                  onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
+                  onClick={() => fetchVendors(Math.max(1, currentPage - 1))}
                   disabled={currentPage === 1}
                 >
                   {lang === "en" ? "Previous" : lang === "ps" ? "مخکینی" : "قبلی"}
                 </Button>
-                {Array.from({ length: totalPages }, (_, i) => i + 1).map(page => (
-                  <Button
-                    key={page}
-                    size="sm"
-                    variant={currentPage === page ? "primary" : "ghost"}
-                    onClick={() => setCurrentPage(page)}
-                    className="min-w-[32px]"
-                  >
-                    {page}
-                  </Button>
-                ))}
+                {Array.from({ length: Math.min(totalPages, 7) }, (_, i) => {
+                  const page = totalPages <= 7 ? i + 1 : currentPage <= 4 ? i + 1 : currentPage >= totalPages - 3 ? totalPages - 6 + i : currentPage - 3 + i;
+                  return (
+                    <Button
+                      key={page}
+                      size="sm"
+                      variant={currentPage === page ? "primary" : "ghost"}
+                      onClick={() => fetchVendors(page)}
+                      className="min-w-[32px]"
+                    >
+                      {page}
+                    </Button>
+                  );
+                })}
                 <Button
                   size="sm"
                   variant="secondary"
-                  onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
+                  onClick={() => fetchVendors(Math.min(totalPages, currentPage + 1))}
                   disabled={currentPage === totalPages}
                 >
                   {lang === "en" ? "Next" : lang === "ps" ? "راتلونکی" : "بعدی"}

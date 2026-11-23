@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\InventoryItem;
+use App\Support\TableQuery;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
 
@@ -47,16 +48,27 @@ class InventoryItemController extends Controller
                   ->whereDate('expiry_date', '<=', now()->addDays(30));
         }
 
-        $size = min(max((int) $request->input('pageSize', 25), 1), 100);
-        $items = $query->orderByDesc('id')->paginate($size);
+        if ($request->filled('stock_status')) {
+            match ($request->input('stock_status')) {
+                'out_of_stock' => $query->where('quantity_on_hand', '<=', 0),
+                'low_stock' => $query->where('quantity_on_hand', '>', 0)
+                                      ->whereColumn('quantity_on_hand', '<=', 'reorder_point'),
+                'in_stock' => $query->where('quantity_on_hand', '>', 0)
+                                    ->where(function ($w) {
+                                        $w->whereNull('reorder_point')
+                                          ->orWhereColumn('quantity_on_hand', '>', 'reorder_point');
+                                    }),
+                default => null,
+            };
+        }
+
+        $size = TableQuery::pageSize($request);
+        TableQuery::applySort($query, $request, ['id', 'code', 'name', 'category', 'item_type', 'quantity_on_hand', 'condition', 'created_at']);
+        $items = $query->paginate($size);
 
         return response()->json([
             'data' => $items->items(),
-            'meta' => [
-                'page' => $items->currentPage(),
-                'pageSize' => $items->perPage(),
-                'total' => $items->total(),
-            ],
+            'meta' => TableQuery::meta($items),
         ]);
     }
 

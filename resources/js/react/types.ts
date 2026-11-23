@@ -181,7 +181,6 @@ export interface AppData {
   lineItems: LineItem[];
   formVendors: Vendor[];
   vendorQuoteLines: VendorQuoteLine[];
-  comparisonResults: ComparisonResult[];
   approvalWorkflows: ApprovalWorkflow[];
   formAuditLogs: FormAuditLog[];
 }
@@ -253,7 +252,7 @@ export function getTierFromAmount(amount: number): ContractTier {
 // Ministry of Finance Forms (M-3)
 // ============================================================
 
-export type FormType = "absolute_sale" | "lease" | "comparison";
+export type FormType = "absolute_sale" | "lease";
 export type FormStatus = "draft" | "pending_approval" | "approved" | "rejected" | "completed";
 export type ApprovalStep = "procurement" | "accounting" | "authorized_officer" | "contractor" | "financial_controller";
 
@@ -299,16 +298,6 @@ export interface VendorQuoteLine {
   itemId: string;
   unitPrice: number;
   totalPrice: number;
-  createdAt: string;
-  deletedAt?: string;
-  deletedBy?: string;
-}
-
-export interface ComparisonResult {
-  id: string;
-  vendorId: string;
-  grandTotal: number;
-  rank: number;
   createdAt: string;
   deletedAt?: string;
   deletedBy?: string;

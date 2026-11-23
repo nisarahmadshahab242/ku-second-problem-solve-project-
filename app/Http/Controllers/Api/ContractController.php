@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Contract;
 use App\Models\ContractProgressUpdate;
+use App\Support\TableQuery;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
 
@@ -34,16 +35,13 @@ class ContractController extends Controller
             $query->where('tier', $request->input('tier'));
         }
 
-        $size = min(max((int) $request->input('pageSize', 25), 1), 100);
-        $contracts = $query->orderByDesc('id')->paginate($size);
+        $size = TableQuery::pageSize($request);
+        TableQuery::applySort($query, $request, ['id', 'contract_no', 'title', 'amount', 'status', 'tier', 'start_date', 'end_date', 'created_at']);
+        $contracts = $query->paginate($size);
 
         return response()->json([
             'data' => $contracts->items(),
-            'meta' => [
-                'page' => $contracts->currentPage(),
-                'pageSize' => $contracts->perPage(),
-                'total' => $contracts->total(),
-            ],
+            'meta' => TableQuery::meta($contracts),
         ]);
     }
 

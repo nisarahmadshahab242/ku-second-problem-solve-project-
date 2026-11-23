@@ -3,49 +3,7 @@ import { useI18n } from "../contexts/I18nContext";
 import { useApp } from "../contexts/AppContext";
 import { cn } from "../utils/cn";
 
-type FormType = "comparison" | "m2" | "m3" | "m3h";
-
-// ==================== COMPARISON SHEET TYPES ====================
-interface ComparisonSheet {
-  id: number;
-  rfq_document_number?: string;
-  rfq_date?: string;
-  implementing_agency?: string;
-  requesting_department?: string;
-  funding_source?: string;
-  funder?: string;
-  estimated_price: number;
-  award_recommendation?: string;
-  status: string;
-  fiscal_year: string;
-  created_at: string;
-}
-
-interface ComparisonItem {
-  id: number;
-  line_no: number;
-  item_name: string;
-  technical_description?: string;
-  unit: string;
-  quantity: number;
-}
-
-interface ComparisonBidder {
-  id: number;
-  name: string;
-  address?: string;
-  is_winner: boolean;
-  grand_total: number;
-  rank?: number;
-  remarks?: string;
-}
-
-interface ComparisonBidderPrice {
-  id: number;
-  unit_price: number;
-  line_total: number;
-  remarks?: string;
-}
+type FormType = "m2" | "m3" | "m3h";
 
 // ==================== M-2 FORM TYPES ====================
 interface M2Form {
@@ -198,35 +156,12 @@ interface M3HItem {
 export default function Forms() {
   const { isRTL, t, lang } = useI18n();
   const { currentUser } = useApp();
-  const [activeTab, setActiveTab] = useState<FormType>("comparison");
-
-  // Comparison Sheet State
-  const [comparisonSheets, setComparisonSheets] = useState<ComparisonSheet[]>([]);
-  const [comparisonPagination, setComparisonPagination] = useState({ current_page: 1, last_page: 1, per_page: 7, total: 0 });
-  const [showComparisonModal, setShowComparisonModal] = useState(false);
-  const [comparisonModalMode, setComparisonModalMode] = useState<"view" | "edit" | "create">("create");
-  const [selectedComparisonSheet, setSelectedComparisonSheet] = useState<ComparisonSheet | null>(null);
-  const [showComparisonDeleteConfirm, setShowComparisonDeleteConfirm] = useState(false);
-  const [comparisonSheetToDelete, setComparisonSheetToDelete] = useState<number | null>(null);
-  const [comparisonFormData, setComparisonFormData] = useState({
-    rfq_document_number: "",
-    rfq_date: new Date().toISOString().split('T')[0],
-    implementing_agency: "",
-    requesting_department: "",
-    funding_source: "",
-    funder: "",
-    estimated_price: 0,
-    award_recommendation: "",
-    status: "draft",
-    fiscal_year: "1405",
-  });
-  const [comparisonItems, setComparisonItems] = useState<ComparisonItem[]>([]);
-  const [comparisonBidders, setComparisonBidders] = useState<ComparisonBidder[]>([]);
-  const [comparisonBidderPrices, setComparisonBidderPrices] = useState<Record<number, Record<number, ComparisonBidderPrice>>>({});
+  const [activeTab, setActiveTab] = useState<FormType>("m2");
 
   // M-2 Form State
   const [m2Forms, setM2Forms] = useState<M2Form[]>([]);
   const [m2Pagination, setM2Pagination] = useState({ current_page: 1, last_page: 1, per_page: 7, total: 0 });
+  const [m2Query, setM2Query] = useState("");
   const [showM2Modal, setShowM2Modal] = useState(false);
   const [m2ModalMode, setM2ModalMode] = useState<"view" | "edit" | "create">("create");
   const [selectedM2Form, setSelectedM2Form] = useState<M2Form | null>(null);
@@ -256,6 +191,8 @@ export default function Forms() {
 
   // M-3 Form State
   const [m3Forms, setM3Forms] = useState<M3Form[]>([]);
+  const [m3Pagination, setM3Pagination] = useState({ current_page: 1, last_page: 1, per_page: 7, total: 0 });
+  const [m3Query, setM3Query] = useState("");
   const [showM3Modal, setShowM3Modal] = useState(false);
   const [m3ModalMode, setM3ModalMode] = useState<"view" | "edit" | "create">("create");
   const [selectedM3Form, setSelectedM3Form] = useState<M3Form | null>(null);
@@ -299,6 +236,7 @@ export default function Forms() {
   // M-3 (H) Form State (بیع مطلق)
   const [m3hForms, setM3hForms] = useState<M3HForm[]>([]);
   const [m3hPagination, setM3hPagination] = useState({ current_page: 1, last_page: 1, per_page: 7, total: 0 });
+  const [m3hQuery, setM3hQuery] = useState("");
   const [showM3hModal, setShowM3hModal] = useState(false);
   const [m3hModalMode, setM3hModalMode] = useState<"view" | "edit" | "create">("create");
   const [selectedM3hForm, setSelectedM3hForm] = useState<M3HForm | null>(null);
@@ -341,38 +279,16 @@ export default function Forms() {
 
   // Load data
   useEffect(() => {
-    loadComparisonSheets();
     loadM2Forms();
     loadM3Forms();
     loadM3hForms();
   }, []);
 
-  const loadComparisonSheets = async (page = 1) => {
+  const loadM2Forms = async (page = 1, q = m2Query) => {
     try {
       const token = sessionStorage.getItem('pms_access_token');
-      const response = await fetch(`/api/v1/procurement-workflow/comparison?page=${page}`, {
-        headers: {
-          'Authorization': `Bearer ${token}`,
-          'Content-Type': 'application/json',
-        },
-      });
-
-      if (response.ok) {
-        const data = await response.json();
-        setComparisonSheets(data.data);
-        setComparisonPagination(data.pagination);
-      } else {
-        console.error('Failed to load comparison sheets');
-      }
-    } catch (error) {
-      console.error('Error loading comparison sheets:', error);
-    }
-  };
-
-  const loadM2Forms = async (page = 1) => {
-    try {
-      const token = sessionStorage.getItem('pms_access_token');
-      const response = await fetch(`/api/v1/procurement-forms/m2?page=${page}&per_page=7`, {
+      const query = `page=${page}&per_page=7${q ? `&q=${encodeURIComponent(q)}` : ""}`;
+      const response = await fetch(`/api/v1/procurement-forms/m2?${query}`, {
         headers: {
           'Authorization': `Bearer ${token}`,
           'Content-Type': 'application/json',
@@ -391,27 +307,27 @@ export default function Forms() {
     }
   };
 
-  const loadM3Forms = () => {
-    const mockForms: M3Form[] = [
-      {
-        id: 1,
-        number: "M3-2026-001",
-        ministry_organization: "Ministry of Finance",
-        issue_date: "2026-10-27",
-        purchase_request_number: "PR-001",
-        contractor_id_number: "CID-001",
-        account_code: "ACC-001",
-        delivery_date: "2026-11-27",
-        delivery_place: "Kabul",
-        total_rent: 55000,
-        benefit_determination: "Benefit can be realized",
-        receipt_report_date: "2026-10-27",
-        receipt_report_number: "RR-001",
-        status: "submitted",
-        created_at: "2026-10-27T10:00:00",
-      },
-    ];
-    setM3Forms(mockForms);
+  const loadM3Forms = async (page = 1, q = m3Query) => {
+    try {
+      const token = sessionStorage.getItem('pms_access_token');
+      const query = `page=${page}&per_page=7${q ? `&q=${encodeURIComponent(q)}` : ""}`;
+      const response = await fetch(`/api/v1/procurement-forms/m3?${query}`, {
+        headers: {
+          'Authorization': `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+      });
+
+      if (response.ok) {
+        const data = await response.json();
+        setM3Forms(data.data);
+        setM3Pagination(data.pagination);
+      } else {
+        console.error('Failed to load M-3 forms');
+      }
+    } catch (error) {
+      console.error('Error loading M-3 forms:', error);
+    }
   };
 
   // Print handlers
@@ -432,15 +348,7 @@ export default function Forms() {
     let headerContent = '';
     let additionalStyles = '';
 
-    if (formType === 'comparison') {
-      headerContent = `
-        <div style="text-align: center; margin-bottom: 20px; padding: 10px; background: linear-gradient(135deg, #1e3a8a 0%, #3b82f6 100%); color: white;">
-          <h1 style="margin: 0; font-size: 24px; font-weight: bold;">جدول مقایسه و م</h1>
-          <p style="margin: 5px 0 0 0; font-size: 14px;">پوهنتون کابل</p>
-          <p style="margin: 5px 0 0 0; font-size: 12px; opacity: 0.9;">Kabul University</p>
-        </div>
-      `;
-    } else if (formType === 'm2') {
+    if (formType === 'm2') {
       // For M-2, create custom print format matching the image
       const formData = printContent.querySelector('.form-section');
       const itemsTable = printContent.querySelector('table');
@@ -1259,197 +1167,6 @@ export default function Forms() {
     };
   };
 
-  // Comparison Sheet handlers
-  const handleCreateComparison = () => {
-    setComparisonModalMode("create");
-    setSelectedComparisonSheet(null);
-    setComparisonFormData({
-      rfq_document_number: "",
-      rfq_date: new Date().toISOString().split('T')[0],
-      implementing_agency: "",
-      requesting_department: "",
-      funding_source: "",
-      funder: "",
-      estimated_price: 0,
-      award_recommendation: "",
-      status: "draft",
-      fiscal_year: "1405",
-    });
-    setComparisonItems([]);
-    setComparisonBidders([]);
-    setComparisonBidderPrices({});
-    setShowComparisonModal(true);
-  };
-
-  const handleViewComparison = (sheet: ComparisonSheet) => {
-    setComparisonModalMode("view");
-    setSelectedComparisonSheet(sheet);
-    setComparisonFormData({
-      rfq_document_number: sheet.rfq_document_number || "",
-      rfq_date: sheet.rfq_date || "",
-      implementing_agency: sheet.implementing_agency || "",
-      requesting_department: sheet.requesting_department || "",
-      funding_source: sheet.funding_source || "",
-      funder: sheet.funder || "",
-      estimated_price: sheet.estimated_price,
-      award_recommendation: sheet.award_recommendation || "",
-      status: sheet.status,
-      fiscal_year: sheet.fiscal_year,
-    });
-    loadComparisonSheetDetails(sheet.id);
-    setShowComparisonModal(true);
-  };
-
-  const handleEditComparison = (sheet: ComparisonSheet) => {
-    setComparisonModalMode("edit");
-    setSelectedComparisonSheet(sheet);
-    setComparisonFormData({
-      rfq_document_number: sheet.rfq_document_number || "",
-      rfq_date: sheet.rfq_date || "",
-      implementing_agency: sheet.implementing_agency || "",
-      requesting_department: sheet.requesting_department || "",
-      funding_source: sheet.funding_source || "",
-      funder: sheet.funder || "",
-      estimated_price: sheet.estimated_price,
-      award_recommendation: sheet.award_recommendation || "",
-      status: sheet.status,
-      fiscal_year: sheet.fiscal_year,
-    });
-    loadComparisonSheetDetails(sheet.id);
-    setShowComparisonModal(true);
-  };
-
-  const handleDeleteComparison = (id: number) => {
-    setComparisonSheetToDelete(id);
-    setShowComparisonDeleteConfirm(true);
-  };
-
-  const confirmDeleteComparison = async () => {
-    if (comparisonSheetToDelete) {
-      try {
-        const token = sessionStorage.getItem('pms_access_token');
-        const response = await fetch(`/api/v1/procurement-workflow/comparison/${comparisonSheetToDelete}`, {
-          method: 'DELETE',
-          headers: {
-            'Authorization': `Bearer ${token}`,
-            'Content-Type': 'application/json',
-          },
-        });
-
-        if (response.ok) {
-          loadComparisonSheets(comparisonPagination.current_page);
-          setShowComparisonDeleteConfirm(false);
-          setComparisonSheetToDelete(null);
-        } else {
-          console.error('Failed to delete comparison sheet');
-        }
-      } catch (error) {
-        console.error('Error deleting comparison sheet:', error);
-      }
-    }
-  };
-
-  const loadComparisonSheetDetails = async (sheetId: number) => {
-    try {
-      const token = sessionStorage.getItem('pms_access_token');
-      const response = await fetch(`/api/v1/procurement-workflow/comparison/${sheetId}`, {
-        headers: {
-          'Authorization': `Bearer ${token}`,
-          'Content-Type': 'application/json',
-        },
-      });
-
-      if (response.ok) {
-        const data = await response.json();
-        const sheet = data.data;
-
-        setComparisonItems(sheet.items || []);
-        setComparisonBidders(sheet.bidders || []);
-
-        const prices: Record<number, Record<number, ComparisonBidderPrice>> = {};
-        sheet.bidders?.forEach((bidder: any) => {
-          prices[bidder.id] = {};
-          bidder.prices?.forEach((price: any) => {
-            prices[bidder.id][price.comparison_item_id] = {
-              id: price.id,
-              unit_price: price.unit_price,
-              line_total: price.line_total,
-            };
-          });
-        });
-        setComparisonBidderPrices(prices);
-      } else {
-        console.error('Failed to load comparison sheet details');
-      }
-    } catch (error) {
-      console.error('Error loading comparison sheet details:', error);
-    }
-  };
-
-  const handleSaveComparison = async () => {
-    try {
-      const token = sessionStorage.getItem('pms_access_token');
-
-      const bidderPricesPayload: Record<number, Record<number, any>> = {};
-      comparisonBidders.forEach((bidder, bidderIndex) => {
-        bidderPricesPayload[bidderIndex] = {};
-        comparisonItems.forEach((item, itemIndex) => {
-          const price = comparisonBidderPrices[bidder.id]?.[item.id];
-          bidderPricesPayload[bidderIndex][itemIndex] = {
-            unit_price: price?.unit_price || 0,
-            line_total: price?.line_total || 0,
-          };
-        });
-      });
-
-      const payload = {
-        ...comparisonFormData,
-        items: comparisonItems.map((item) => ({
-          item_name: item.item_name,
-          technical_description: item.technical_description,
-          unit_id: item.unit_id,
-          quantity: item.quantity,
-        })),
-        bidders: comparisonBidders.map(bidder => ({
-          name: bidder.name,
-          address: bidder.address,
-          is_winner: bidder.is_winner,
-        })),
-        bidder_prices: bidderPricesPayload,
-      };
-
-      let response;
-      if (comparisonModalMode === "create") {
-        response = await fetch('/api/v1/procurement-workflow/comparison', {
-          method: 'POST',
-          headers: {
-            'Authorization': `Bearer ${token}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify(payload),
-        });
-      } else if (comparisonModalMode === "edit" && selectedComparisonSheet) {
-        response = await fetch(`/api/v1/procurement-workflow/comparison/${selectedComparisonSheet.id}`, {
-          method: 'PATCH',
-          headers: {
-            'Authorization': `Bearer ${token}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify(payload),
-        });
-      }
-
-      if (response && response.ok) {
-        loadComparisonSheets(comparisonPagination.current_page);
-        setShowComparisonModal(false);
-      } else {
-        console.error('Failed to save comparison sheet');
-      }
-    } catch (error) {
-      console.error('Error saving comparison sheet:', error);
-    }
-  };
-
   // M-2 Form handlers
   const handleCreateM2 = () => {
     setM2ModalMode("create");
@@ -1548,6 +1265,19 @@ export default function Forms() {
   };
 
   const handleSaveM2 = async () => {
+    if (!m2FormData.serial_number?.trim()) {
+      alert(lang === "ps" || lang === "fa" ? "نمبر مسلسل الزامی است" : "Serial number is required");
+      return;
+    }
+    if (!m2FormData.date) {
+      alert(lang === "ps" || lang === "fa" ? "تاریخ الزامی است" : "Date is required");
+      return;
+    }
+    if (m2FormData.total_amount == null || Number.isNaN(Number(m2FormData.total_amount))) {
+      alert(lang === "ps" || lang === "fa" ? "مبلغ معتبر نیست" : "A valid amount is required");
+      return;
+    }
+
     try {
       const token = sessionStorage.getItem('pms_access_token');
 
@@ -1644,20 +1374,56 @@ export default function Forms() {
     setShowM3Modal(true);
   };
 
-  const handleViewM3 = (form: M3Form) => {
-    setM3ModalMode("view");
-    setSelectedM3Form(form);
-    setM3FormData({ ...form });
-    setM3Items(form.items || []);
-    setShowM3Modal(true);
+  const handleViewM3 = async (form: M3Form) => {
+    try {
+      const token = sessionStorage.getItem('pms_access_token');
+      const response = await fetch(`/api/v1/procurement-forms/m3/${form.id}`, {
+        headers: {
+          'Authorization': `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+      });
+
+      if (response.ok) {
+        const data = await response.json();
+        setM3ModalMode("view");
+        setSelectedM3Form(data.data);
+        setM3FormData({ ...data.data });
+        setM3Items(data.items || []);
+        setShowM3Modal(true);
+      } else {
+        alert('Failed to load form details');
+      }
+    } catch (error) {
+      console.error('Error loading M-3 form details:', error);
+      alert('Error loading form details');
+    }
   };
 
-  const handleEditM3 = (form: M3Form) => {
-    setM3ModalMode("edit");
-    setSelectedM3Form(form);
-    setM3FormData({ ...form });
-    setM3Items(form.items || []);
-    setShowM3Modal(true);
+  const handleEditM3 = async (form: M3Form) => {
+    try {
+      const token = sessionStorage.getItem('pms_access_token');
+      const response = await fetch(`/api/v1/procurement-forms/m3/${form.id}`, {
+        headers: {
+          'Authorization': `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+      });
+
+      if (response.ok) {
+        const data = await response.json();
+        setM3ModalMode("edit");
+        setSelectedM3Form(data.data);
+        setM3FormData({ ...data.data });
+        setM3Items(data.items || []);
+        setShowM3Modal(true);
+      } else {
+        alert('Failed to load form details');
+      }
+    } catch (error) {
+      console.error('Error loading M-3 form details:', error);
+      alert('Error loading form details');
+    }
   };
 
   const handleDeleteM3 = (id: number) => {
@@ -1665,60 +1431,36 @@ export default function Forms() {
     setShowM3DeleteConfirm(true);
   };
 
-  const confirmDeleteM3 = () => {
-    if (m3FormToDelete) {
-      setM3Forms(m3Forms.filter(f => f.id !== m3FormToDelete));
-      setShowM3DeleteConfirm(false);
-      setM3FormToDelete(null);
+  const confirmDeleteM3 = async () => {
+    if (!m3FormToDelete) return;
+    try {
+      const token = sessionStorage.getItem('pms_access_token');
+      const response = await fetch(`/api/v1/procurement-forms/m3/${m3FormToDelete}`, {
+        method: 'DELETE',
+        headers: {
+          'Authorization': `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+      });
+
+      if (response.ok) {
+        setShowM3DeleteConfirm(false);
+        setM3FormToDelete(null);
+        loadM3Forms(m3Pagination.current_page);
+      } else {
+        alert('Failed to delete form');
+      }
+    } catch (error) {
+      console.error('Error deleting M-3 form:', error);
+      alert('Error deleting form');
     }
   };
 
-  const loadM3FormDetails = (formId: number) => {
-    const mockItems: M3Item[] = [
-      {
-        id: 1,
-        line_no: 1,
-        description: "ترمیم اساسی دیزل پمپ",
-        type_code: "1",
-        classification_code: "5",
-        code: "CODE-001",
-        quantity: 1,
-        unit: "ترمیم",
-        rent_per_unit: 20000,
-        total_rent_value: 20000,
-      },
-      {
-        id: 2,
-        line_no: 2,
-        description: "ویرنگ کاری مکمل",
-        type_code: "1",
-        classification_code: "5",
-        code: "CODE-002",
-        quantity: 1,
-        unit: "و برنگ",
-        rent_per_unit: 15000,
-        total_rent_value: 15000,
-      },
-      {
-        id: 3,
-        line_no: 3,
-        description: "کونکه ماشین",
-        type_code: "1",
-        classification_code: "5",
-        code: "CODE-003",
-        quantity: 1,
-        unit: "عدد",
-        rent_per_unit: 20000,
-        total_rent_value: 20000,
-      },
-    ];
-    setM3Items(mockItems);
-  };
-
-  const loadM3hForms = async (page = 1) => {
+  const loadM3hForms = async (page = 1, q = m3hQuery) => {
     try {
       const token = sessionStorage.getItem('pms_access_token');
-      const response = await fetch(`/api/v1/procurement-forms/m3h?page=${page}&per_page=7`, {
+      const query = `page=${page}&per_page=7${q ? `&q=${encodeURIComponent(q)}` : ""}`;
+      const response = await fetch(`/api/v1/procurement-forms/m3h?${query}`, {
         headers: {
           'Authorization': `Bearer ${token}`,
           'Content-Type': 'application/json',
@@ -1737,27 +1479,59 @@ export default function Forms() {
     }
   };
 
-  const handleSaveM3 = () => {
-    // Calculate total rent from items
-    const totalRent = m3Items.reduce((sum: number, item: any) => sum + (item.total_rent_value || 0), 0);
-
-    const formDataWithTotal = {
-      ...m3FormData,
-      total_rent: totalRent,
-      items: m3Items
-    };
-
-    if (m3ModalMode === "create") {
-      const newForm: M3Form = {
-        id: Date.now(),
-        ...formDataWithTotal,
-        created_at: new Date().toISOString(),
-      };
-      setM3Forms([...m3Forms, newForm]);
-    } else if (m3ModalMode === "edit" && selectedM3Form) {
-      setM3Forms(m3Forms.map(f => f.id === selectedM3Form.id ? { ...f, ...formDataWithTotal } : f));
+  const handleSaveM3 = async () => {
+    if (!m3FormData.number?.trim()) {
+      alert(lang === "ps" || lang === "fa" ? "شماره فورم الزامی است" : "Form number is required");
+      return;
     }
-    setShowM3Modal(false);
+    if (!m3FormData.issue_date) {
+      alert(lang === "ps" || lang === "fa" ? "تاریخ صدور الزامی است" : "Issue date is required");
+      return;
+    }
+
+    try {
+      const token = sessionStorage.getItem('pms_access_token');
+      // Calculate total rent from items
+      const totalRent = m3Items.reduce((sum: number, item: any) => sum + (item.total_rent_value || 0), 0);
+
+      const formDataWithTotal = {
+        ...m3FormData,
+        total_rent: totalRent,
+        items: m3Items
+      };
+
+      let response;
+      if (m3ModalMode === "create") {
+        response = await fetch('/api/v1/procurement-forms/m3', {
+          method: 'POST',
+          headers: {
+            'Authorization': `Bearer ${token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify(formDataWithTotal),
+        });
+      } else if (m3ModalMode === "edit" && selectedM3Form) {
+        response = await fetch(`/api/v1/procurement-forms/m3/${selectedM3Form.id}`, {
+          method: 'PATCH',
+          headers: {
+            'Authorization': `Bearer ${token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify(formDataWithTotal),
+        });
+      }
+
+      if (response && response.ok) {
+        setShowM3Modal(false);
+        loadM3Forms(m3Pagination.current_page);
+      } else {
+        const errorData = await response?.json();
+        alert(errorData?.error || errorData?.message || 'Failed to save form');
+      }
+    } catch (error) {
+      console.error('Error saving M-3 form:', error);
+      alert('Error saving form');
+    }
   };
 
   // M-3 (H) Form handlers (بیع مطلق)
@@ -1878,6 +1652,15 @@ export default function Forms() {
   };
 
   const handleSaveM3h = async () => {
+    if (!m3hFormData.order_number?.trim()) {
+      alert(lang === "ps" || lang === "fa" ? "شماره امر الزامی است" : "Order number is required");
+      return;
+    }
+    if (!m3hFormData.issue_date) {
+      alert(lang === "ps" || lang === "fa" ? "تاریخ صدور الزامی است" : "Issue date is required");
+      return;
+    }
+
     try {
       const token = sessionStorage.getItem('pms_access_token');
       const totalPrice = m3hItems.reduce((sum: number, item: any) => sum + (item.total_price || 0), 0);
@@ -1934,17 +1717,6 @@ export default function Forms() {
         {/* Tabs */}
         <div className="flex gap-2 mb-6 border-b border-slate-200 dark:border-slate-700">
           <button
-            onClick={() => setActiveTab("comparison")}
-            className={cn(
-              "px-4 py-2 text-sm font-medium transition-colors border-b-2",
-              activeTab === "comparison"
-                ? "border-brand-600 text-brand-600 dark:text-brand-400"
-                : "border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
-            )}
-          >
-            {lang === "ps" || lang === "fa" ? "جدول مقایسه" : "Comparison Sheet"}
-          </button>
-          <button
             onClick={() => setActiveTab("m2")}
             className={cn(
               "px-4 py-2 text-sm font-medium transition-colors border-b-2",
@@ -1980,26 +1752,12 @@ export default function Forms() {
         </div>
 
         {/* Tab Content */}
-        {activeTab === "comparison" && (
-          <ComparisonSheetTab
-            sheets={comparisonSheets}
-            pagination={comparisonPagination}
-            onPageChange={loadComparisonSheets}
-            onCreate={handleCreateComparison}
-            onView={handleViewComparison}
-            onEdit={handleEditComparison}
-            onDelete={handleDeleteComparison}
-            onPrint={(sheet: any) => handleViewComparison(sheet)}
-            lang={lang}
-            isRTL={isRTL}
-          />
-        )}
-
         {activeTab === "m2" && (
           <M2FormTab
             forms={m2Forms}
             pagination={m2Pagination}
             onPageChange={loadM2Forms}
+            onSearch={(q: string) => { setM2Query(q); loadM2Forms(1, q); }}
             onCreate={handleCreateM2}
             onView={handleViewM2}
             onEdit={handleEditM2}
@@ -2013,6 +1771,9 @@ export default function Forms() {
         {activeTab === "m3" && (
           <M3FormTab
             forms={m3Forms}
+            pagination={m3Pagination}
+            onPageChange={loadM3Forms}
+            onSearch={(q: string) => { setM3Query(q); loadM3Forms(1, q); }}
             onCreate={handleCreateM3}
             onView={handleViewM3}
             onEdit={handleEditM3}
@@ -2028,31 +1789,12 @@ export default function Forms() {
             forms={m3hForms}
             pagination={m3hPagination}
             onPageChange={loadM3hForms}
+            onSearch={(q: string) => { setM3hQuery(q); loadM3hForms(1, q); }}
             onCreate={handleCreateM3h}
             onView={handleViewM3h}
             onEdit={handleEditM3h}
             onDelete={handleDeleteM3h}
             onPrint={(form: any) => handleViewM3h(form)}
-            lang={lang}
-            isRTL={isRTL}
-          />
-        )}
-
-        {/* Comparison Sheet Modal */}
-        {showComparisonModal && (
-          <ComparisonSheetModal
-            mode={comparisonModalMode}
-            formData={comparisonFormData}
-            items={comparisonItems}
-            bidders={comparisonBidders}
-            bidderPrices={comparisonBidderPrices}
-            onChangeFormData={setComparisonFormData}
-            onChangeItems={setComparisonItems}
-            onChangeBidders={setComparisonBidders}
-            onChangeBidderPrices={setComparisonBidderPrices}
-            onSave={handleSaveComparison}
-            onClose={() => setShowComparisonModal(false)}
-            onPrint={() => handlePrint("comparison-print-area", "comparison")}
             lang={lang}
             isRTL={isRTL}
           />
@@ -2107,18 +1849,6 @@ export default function Forms() {
         )}
 
         {/* Delete Confirmation Modals */}
-        {showComparisonDeleteConfirm && (
-          <DeleteConfirmModal
-            title={lang === "ps" || lang === "fa" ? "تایید حذف" : "Confirm Delete"}
-            message={lang === "ps" || lang === "fa" ? "آیا مطمئن هستید که می‌خواهید این جدول مقایسه را حذف کنید؟" : "Are you sure you want to delete this comparison sheet?"}
-            onConfirm={confirmDeleteComparison}
-            onCancel={() => setShowComparisonDeleteConfirm(false)}
-            lang={lang}
-          />
-        )}
-
-
-
         {showM3DeleteConfirm && (
           <DeleteConfirmModal
             title={lang === "ps" || lang === "fa" ? "تایید حذف" : "Confirm Delete"}
@@ -2135,140 +1865,20 @@ export default function Forms() {
 
 // ==================== TAB COMPONENTS ====================
 
-function ComparisonSheetTab({ sheets, pagination, onPageChange, onCreate, onView, onEdit, onDelete, onPrint, lang, isRTL }: any) {
+function M2FormTab({ forms, pagination, onPageChange, onSearch, onCreate, onView, onEdit, onDelete, onPrint, lang, isRTL }: any) {
   return (
     <div>
-      <div className="flex items-center justify-between mb-4">
-        <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">
-          {lang === "ps" || lang === "fa" ? "جدول مقایسه" : "Comparison Sheets"}
-        </h2>
-        <button
-          onClick={onCreate}
-          className="px-4 py-2 bg-brand-600 hover:bg-brand-700 text-white rounded-lg text-sm font-medium transition-colors"
-        >
-          {lang === "ps" || lang === "fa" ? "جدید +" : "+ New"}
-        </button>
-      </div>
-
-      <div className="bg-white dark:bg-slate-800 rounded-xl shadow-sm border border-slate-200 dark:border-slate-700 overflow-hidden">
-        <table className="w-full">
-          <thead className="bg-slate-50 dark:bg-slate-700/50">
-            <tr>
-              <th className="px-4 py-3 text-left text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider">
-                {lang === "ps" || lang === "fa" ? "شماره سند" : "Document No"}
-              </th>
-              <th className="px-4 py-3 text-left text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider">
-                {lang === "ps" || lang === "fa" ? "تاریخ" : "Date"}
-              </th>
-              <th className="px-4 py-3 text-left text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider">
-                {lang === "ps" || lang === "fa" ? "اداره" : "Agency"}
-              </th>
-              <th className="px-4 py-3 text-left text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider">
-                {lang === "ps" || lang === "fa" ? "قیمت تخمینی" : "Est. Price"}
-              </th>
-              <th className="px-4 py-3 text-left text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider">
-                {lang === "ps" || lang === "fa" ? "وضعیت" : "Status"}
-              </th>
-              <th className={cn(
-                "py-3 text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider",
-                lang === "ps" || lang === "fa" ? "pl-16 text-left" : "px-4 text-right"
-              )}>
-                {lang === "ps" || lang === "fa" ? "عملیات" : "Actions"}
-              </th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-200 dark:divide-slate-700">
-            {sheets.map((sheet: any) => (
-              <tr key={sheet.id} className="hover:bg-slate-50 dark:hover:bg-slate-700/50 transition-colors">
-                <td className="px-4 py-3 text-sm text-slate-900 dark:text-slate-100">{sheet.rfq_document_number}</td>
-                <td className="px-4 py-3 text-sm text-slate-600 dark:text-slate-400">{sheet.rfq_date}</td>
-                <td className="px-4 py-3 text-sm text-slate-900 dark:text-slate-100">{sheet.implementing_agency}</td>
-                <td className="px-4 py-3 text-sm text-slate-900 dark:text-slate-100">{sheet.estimated_price.toLocaleString()} AFN</td>
-                <td className="px-4 py-3">
-                  <span className={cn(
-                    "inline-flex px-2 py-1 text-xs font-medium rounded-full",
-                    sheet.status === "submitted" ? "bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-300" :
-                    sheet.status === "draft" ? "bg-yellow-100 text-yellow-800 dark:bg-yellow-900/30 dark:text-yellow-300" :
-                    "bg-slate-100 text-slate-800 dark:bg-slate-700 dark:text-slate-300"
-                  )}>
-                    {sheet.status}
-                  </span>
-                </td>
-                <td className={cn(
-                  "py-3",
-                  lang === "ps" || lang === "fa" ? "pl-16 text-left" : "px-4 text-right"
-                )}>
-                  <div className={cn("flex items-center gap-2", lang === "ps" || lang === "fa" ? "justify-start" : "justify-end")}>
-                    <button onClick={() => onView(sheet)} className="px-2 py-1 text-xs text-slate-600 hover:text-brand-600 hover:bg-brand-50 dark:text-slate-400 dark:hover:text-brand-400 dark:hover:bg-brand-900/20 rounded transition-colors">
-                      {lang === "ps" ? "لید" : lang === "fa" ? "مشاهده" : "View"}
-                    </button>
-                    <button onClick={() => onEdit(sheet)} className="px-2 py-1 text-xs text-slate-600 hover:text-brand-600 hover:bg-brand-50 dark:text-slate-400 dark:hover:text-brand-400 dark:hover:bg-brand-900/20 rounded transition-colors">
-                      {lang === "ps" ? "سمون" : lang === "fa" ? "ویرایش" : "Edit"}
-                    </button>
-                    <button onClick={() => onPrint && onPrint(sheet)} className="px-2 py-1 text-xs text-slate-600 hover:text-brand-600 hover:bg-brand-50 dark:text-slate-400 dark:hover:text-brand-400 dark:hover:bg-brand-900/20 rounded transition-colors">
-                      {lang === "ps" ? "چاپ" : lang === "fa" ? "چاپ" : "Print"}
-                    </button>
-                    <button onClick={() => onDelete(sheet.id)} className="px-2 py-1 text-xs text-slate-600 hover:text-red-600 hover:bg-red-50 dark:text-slate-400 dark:hover:text-red-400 dark:hover:bg-red-900/20 rounded transition-colors">
-                      {lang === "ps" ? "حذف" : lang === "fa" ? "حذف" : "Delete"}
-                    </button>
-                  </div>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-
-      {/* Pagination */}
-      {pagination && pagination.last_page > 1 && (
-        <div className="flex items-center justify-between mt-4 px-2">
-          <div className="text-sm text-slate-600 dark:text-slate-400">
-            {lang === "ps" || lang === "fa"
-              ? `صفحه ${pagination.current_page} از ${pagination.last_page} - مجموع ${pagination.total}`
-              : `Page ${pagination.current_page} of ${pagination.last_page} - Total ${pagination.total}`}
-          </div>
-          <div className="flex items-center gap-2">
-            <button
-              onClick={() => onPageChange(pagination.current_page - 1)}
-              disabled={pagination.current_page === 1}
-              className="px-3 py-1 text-sm bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 disabled:opacity-50 disabled:cursor-not-allowed rounded transition-colors"
-            >
-              {lang === "ps" || lang === "fa" ? "قبلی" : "Previous"}
-            </button>
-            {Array.from({ length: pagination.last_page }, (_, i) => i + 1).map((page) => (
-              <button
-                key={page}
-                onClick={() => onPageChange(page)}
-                className={cn(
-                  "px-3 py-1 text-sm rounded transition-colors",
-                  page === pagination.current_page
-                    ? "bg-brand-600 text-white"
-                    : "bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600"
-                )}
-              >
-                {page}
-              </button>
-            ))}
-            <button
-              onClick={() => onPageChange(pagination.current_page + 1)}
-              disabled={pagination.current_page === pagination.last_page}
-              className="px-3 py-1 text-sm bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 disabled:opacity-50 disabled:cursor-not-allowed rounded transition-colors"
-            >
-              {lang === "ps" || lang === "fa" ? "بعدی" : "Next"}
-            </button>
-          </div>
-        </div>
-      )}
-    </div>
-  );
-}
-
-function M2FormTab({ forms, pagination, onPageChange, onCreate, onView, onEdit, onDelete, onPrint, lang, isRTL }: any) {
-  return (
-    <div>
-      <div className="flex items-center justify-between mb-4">
+      <div className="flex items-center justify-between mb-4 gap-3 flex-wrap">
         <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">فورم M-2</h2>
-        <button onClick={onCreate} className="px-4 py-2 bg-brand-600 hover:bg-brand-700 text-white rounded-lg text-sm font-medium transition-colors">{lang === "ps" || lang === "fa" ? "جدید +" : "+ New"}</button>
+        <div className="flex items-center gap-2">
+          <input
+            type="text"
+            placeholder={lang === "ps" || lang === "fa" ? "جستجو..." : "Search..."}
+            onChange={(e) => onSearch?.(e.target.value)}
+            className="px-3 py-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 text-sm"
+          />
+          <button onClick={onCreate} className="px-4 py-2 bg-brand-600 hover:bg-brand-700 text-white rounded-lg text-sm font-medium transition-colors">{lang === "ps" || lang === "fa" ? "جدید +" : "+ New"}</button>
+        </div>
       </div>
 
       <div className="bg-white dark:bg-slate-800 rounded-xl shadow-sm border border-slate-200 dark:border-slate-700 overflow-hidden">
@@ -2365,24 +1975,22 @@ function M2FormTab({ forms, pagination, onPageChange, onCreate, onView, onEdit, 
   );
 }
 
-function M3FormTab({ forms, onCreate, onView, onEdit, onDelete, onPrint, lang, isRTL }: any) {
-  const [currentPage, setCurrentPage] = useState(1);
-  const itemsPerPage = 7;
-
-  const totalPages = Math.ceil(forms.length / itemsPerPage);
-  const startIndex = (currentPage - 1) * itemsPerPage;
-  const endIndex = startIndex + itemsPerPage;
-  const currentForms = forms.slice(startIndex, endIndex);
-
-  const handlePageChange = (page: number) => {
-    setCurrentPage(page);
-  };
+function M3FormTab({ forms, pagination, onPageChange, onSearch, onCreate, onView, onEdit, onDelete, onPrint, lang, isRTL }: any) {
+  const { current_page, last_page, per_page, total } = pagination;
 
   return (
     <div>
-      <div className="flex items-center justify-between mb-4">
+      <div className="flex items-center justify-between mb-4 gap-3 flex-wrap">
         <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">فورم M-3 /بیع اجاره</h2>
-        <button onClick={onCreate} className="px-4 py-2 bg-brand-600 hover:bg-brand-700 text-white rounded-lg text-sm font-medium transition-colors">{lang === "ps" || lang === "fa" ? "جدید +" : "+ New"}</button>
+        <div className="flex items-center gap-2">
+          <input
+            type="text"
+            placeholder={lang === "ps" || lang === "fa" ? "جستجو..." : "Search..."}
+            onChange={(e) => onSearch?.(e.target.value)}
+            className="px-3 py-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 text-sm"
+          />
+          <button onClick={onCreate} className="px-4 py-2 bg-brand-600 hover:bg-brand-700 text-white rounded-lg text-sm font-medium transition-colors">{lang === "ps" || lang === "fa" ? "جدید +" : "+ New"}</button>
+        </div>
       </div>
 
       <div className="bg-white dark:bg-slate-800 rounded-xl shadow-sm border border-slate-200 dark:border-slate-700 overflow-hidden">
@@ -2416,7 +2024,7 @@ function M3FormTab({ forms, onCreate, onView, onEdit, onDelete, onPrint, lang, i
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-200 dark:divide-slate-700">
-            {currentForms.map((form: any) => (
+            {forms.map((form: any) => (
               <tr key={form.id} className="hover:bg-slate-50 dark:hover:bg-slate-700/50 transition-colors">
                 <td className={cn(
                   "py-3 text-sm text-slate-900 dark:text-slate-100",
@@ -2466,37 +2074,39 @@ function M3FormTab({ forms, onCreate, onView, onEdit, onDelete, onPrint, lang, i
       </div>
 
       {/* Pagination */}
-      {totalPages > 1 && (
-        <div className="flex items-center justify-between mt-4">
+      {last_page > 1 && (
+        <div className="flex items-center justify-between mt-4 px-2">
           <div className="text-sm text-slate-600 dark:text-slate-400">
-            {lang === "ps" || lang === "fa" ? "صفحه" : "Page"} {currentPage} {lang === "ps" || lang === "fa" ? "از" : "of"} {totalPages}
+            {lang === "ps" || lang === "fa"
+              ? `صفحه ${current_page} از ${last_page} - مجموع ${total}`
+              : `Page ${current_page} of ${last_page} - Total ${total}`}
           </div>
           <div className="flex items-center gap-2">
             <button
-              onClick={() => handlePageChange(currentPage - 1)}
-              disabled={currentPage === 1}
-              className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 disabled:opacity-50 disabled:cursor-not-allowed rounded-lg text-sm text-slate-700 dark:text-slate-300 transition-colors"
+              onClick={() => onPageChange(Math.max(1, current_page - 1))}
+              disabled={current_page === 1}
+              className="px-3 py-1 text-sm bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 disabled:opacity-50 disabled:cursor-not-allowed rounded transition-colors"
             >
               {lang === "ps" || lang === "fa" ? "قبلی" : "Previous"}
             </button>
-            {Array.from({ length: totalPages }, (_, i) => i + 1).map((page) => (
+            {Array.from({ length: last_page }, (_, i) => i + 1).map((page) => (
               <button
                 key={page}
-                onClick={() => handlePageChange(page)}
+                onClick={() => onPageChange(page)}
                 className={cn(
-                  "px-3 py-1.5 rounded-lg text-sm transition-colors",
-                  currentPage === page
+                  "px-3 py-1 text-sm rounded transition-colors",
+                  page === current_page
                     ? "bg-brand-600 text-white"
-                    : "bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-300"
+                    : "bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600"
                 )}
               >
                 {page}
               </button>
             ))}
             <button
-              onClick={() => handlePageChange(currentPage + 1)}
-              disabled={currentPage === totalPages}
-              className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 disabled:opacity-50 disabled:cursor-not-allowed rounded-lg text-sm text-slate-700 dark:text-slate-300 transition-colors"
+              onClick={() => onPageChange(Math.min(last_page, current_page + 1))}
+              disabled={current_page === last_page}
+              className="px-3 py-1 text-sm bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 disabled:opacity-50 disabled:cursor-not-allowed rounded transition-colors"
             >
               {lang === "ps" || lang === "fa" ? "بعدی" : "Next"}
             </button>
@@ -2508,331 +2118,6 @@ function M3FormTab({ forms, onCreate, onView, onEdit, onDelete, onPrint, lang, i
 }
 
 // ==================== MODAL COMPONENTS ====================
-
-function ComparisonSheetModal({ mode, formData, items, bidders, bidderPrices, onChangeFormData, onChangeItems, onChangeBidders, onChangeBidderPrices, onSave, onClose, onPrint, lang, isRTL }: any) {
-  const addItem = () => {
-    const newItem = { id: Date.now(), line_no: items.length + 1, item_name: "", technical_description: "", unit_id: null, quantity: 0 };
-    onChangeItems([...items, newItem]);
-  };
-
-  const addBidder = () => {
-    const newBidder = { id: Date.now(), name: "", address: "", is_winner: false, grand_total: 0, rank: bidders.length + 1 };
-    onChangeBidders([...bidders, newBidder]);
-  };
-
-  const updateBidderPrice = (bidderId: number, itemId: number, field: string, value: number) => {
-    const newPrices = { ...bidderPrices };
-    if (!newPrices[bidderId]) {
-      newPrices[bidderId] = {};
-    }
-    if (!newPrices[bidderId][itemId]) {
-      newPrices[bidderId][itemId] = { id: Date.now(), unit_price: 0, line_total: 0 };
-    }
-    newPrices[bidderId][itemId][field] = value;
-    onChangeBidderPrices(newPrices);
-  };
-
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm">
-      <div className="bg-white dark:bg-slate-800 rounded-xl shadow-xl max-w-7xl w-full max-h-[90vh] overflow-hidden">
-        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 dark:border-slate-700">
-          <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">
-            {mode === "view" ? (lang === "ps" || lang === "fa" ? "مشاهده جدول مقایسه" : "View Comparison Sheet") :
-             mode === "edit" ? (lang === "ps" || lang === "fa" ? "ویرایش جدول مقایسه" : "Edit Comparison Sheet") :
-             (lang === "ps" || lang === "fa" ? "جدید جدول مقایسه" : "New Comparison Sheet")}
-          </h2>
-          <button onClick={onClose} className="p-2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-300 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors">✕</button>
-        </div>
-
-        <div className="p-6 overflow-y-auto max-h-[calc(90vh-8rem)]">
-          <div id="comparison-print-area" className="bg-white dark:bg-slate-800 p-6 border border-slate-200 dark:border-slate-700 rounded-lg mb-4">
-            <div className="text-center mb-6 pb-4 border-b-2 border-slate-800 dark:border-slate-200">
-              <h1 className="text-xl font-bold text-slate-900 dark:text-slate-100 mb-2">{lang === "ps" || lang === "fa" ? "جدول مقایسه" : "Comparison Sheet"}</h1>
-              <p className="text-sm text-slate-600 dark:text-slate-400">{lang === "ps" || lang === "fa" ? "پوهنتون کابل" : "Kabul University"}</p>
-            </div>
-
-            {mode !== "view" ? (
-              <div className="grid grid-cols-2 gap-4 mb-6">
-                <div>
-                  <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">{lang === "ps" || lang === "fa" ? "شماره سند درخواست نرخ گیری" : "RFQ Document No"}</label>
-                  <input type="text" value={formData.rfq_document_number} onChange={(e) => onChangeFormData({ ...formData, rfq_document_number: e.target.value })} className="w-full px-3 py-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-slate-100 text-sm" />
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">{lang === "ps" || lang === "fa" ? "تاریخ" : "Date"}</label>
-                  <input type="date" value={formData.rfq_date} onChange={(e) => onChangeFormData({ ...formData, rfq_date: e.target.value })} className="w-full px-3 py-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-slate-100 text-sm" />
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">{lang === "ps" || lang === "fa" ? "اداره تطبیق کننده" : "Implementing Agency"}</label>
-                  <input type="text" value={formData.implementing_agency} onChange={(e) => onChangeFormData({ ...formData, implementing_agency: e.target.value })} className="w-full px-3 py-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-slate-100 text-sm" />
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">{lang === "ps" || lang === "fa" ? "اداره درخواست کننده" : "Requesting Department"}</label>
-                  <input type="text" value={formData.requesting_department} onChange={(e) => onChangeFormData({ ...formData, requesting_department: e.target.value })} className="w-full px-3 py-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-slate-100 text-sm" />
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">{lang === "ps" || lang === "fa" ? "منبع وجوه مالی" : "Funding Source"}</label>
-                  <input type="text" value={formData.funding_source} onChange={(e) => onChangeFormData({ ...formData, funding_source: e.target.value })} className="w-full px-3 py-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-slate-100 text-sm" />
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">{lang === "ps" || lang === "fa" ? "تمویل کننده" : "Funder"}</label>
-                  <input type="text" value={formData.funder} onChange={(e) => onChangeFormData({ ...formData, funder: e.target.value })} className="w-full px-3 py-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-slate-100 text-sm" />
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">{lang === "ps" || lang === "fa" ? "قیمت تخمینی" : "Estimated Price"}</label>
-                  <input type="number" value={formData.estimated_price} onChange={(e) => onChangeFormData({ ...formData, estimated_price: parseFloat(e.target.value) || 0 })} className="w-full px-3 py-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-slate-100 text-sm" />
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">{lang === "ps" || lang === "fa" ? "سال مالی" : "Fiscal Year"}</label>
-                  <input type="text" value={formData.fiscal_year} onChange={(e) => onChangeFormData({ ...formData, fiscal_year: e.target.value })} className="w-full px-3 py-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-slate-100 text-sm" />
-                </div>
-              </div>
-            ) : (
-              <div className="grid grid-cols-2 gap-4 mb-6 text-sm">
-                <div><span className="font-medium text-slate-700 dark:text-slate-300">{lang === "ps" || lang === "fa" ? "شماره سند:" : "Document No:"}</span><span className="ml-2 text-slate-900 dark:text-slate-100">{formData.rfq_document_number}</span></div>
-                <div><span className="font-medium text-slate-700 dark:text-slate-300">{lang === "ps" || lang === "fa" ? "تاریخ:" : "Date:"}</span><span className="ml-2 text-slate-900 dark:text-slate-100">{formData.rfq_date}</span></div>
-                <div><span className="font-medium text-slate-700 dark:text-slate-300">{lang === "ps" || lang === "fa" ? "اداره تطبیق کننده:" : "Implementing Agency:"}</span><span className="ml-2 text-slate-900 dark:text-slate-100">{formData.implementing_agency}</span></div>
-                <div><span className="font-medium text-slate-700 dark:text-slate-300">{lang === "ps" || lang === "fa" ? "اداره درخواست کننده:" : "Requesting Department:"}</span><span className="ml-2 text-slate-900 dark:text-slate-100">{formData.requesting_department}</span></div>
-                <div><span className="font-medium text-slate-700 dark:text-slate-300">{lang === "ps" || lang === "fa" ? "منبع وجوه مالی:" : "Funding Source:"}</span><span className="ml-2 text-slate-900 dark:text-slate-100">{formData.funding_source}</span></div>
-                <div><span className="font-medium text-slate-700 dark:text-slate-300">{lang === "ps" || lang === "fa" ? "تمویل کننده:" : "Funder:"}</span><span className="ml-2 text-slate-900 dark:text-slate-100">{formData.funder}</span></div>
-                <div><span className="font-medium text-slate-700 dark:text-slate-300">{lang === "ps" || lang === "fa" ? "قیمت تخمینی:" : "Estimated Price:"}</span><span className="ml-2 text-slate-900 dark:text-slate-100">{formData.estimated_price.toLocaleString()} AFN</span></div>
-                <div><span className="font-medium text-slate-700 dark:text-slate-300">{lang === "ps" || lang === "fa" ? "سال مالی:" : "Fiscal Year:"}</span><span className="ml-2 text-slate-900 dark:text-slate-100">{formData.fiscal_year}</span></div>
-              </div>
-            )}
-
-            <div className="mb-6">
-              <div className="flex items-center justify-between mb-3">
-                <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">{lang === "ps" || lang === "fa" ? "اقلام" : "Items"}</h3>
-                {mode !== "view" && <button onClick={addItem} className="px-3 py-1.5 bg-brand-600 hover:bg-brand-700 text-white rounded-lg text-xs font-medium transition-colors">{lang === "ps" || lang === "fa" ? "+ افزودن" : "+ Add Item"}</button>}
-              </div>
-              <div className="border border-slate-300 dark:border-slate-600 rounded-lg overflow-hidden">
-                <table className="w-full text-sm">
-                  <thead className="bg-slate-100 dark:bg-slate-700">
-                    <tr>
-                      <th className="px-3 py-2 text-left font-medium text-slate-700 dark:text-slate-300">#</th>
-                      <th className="px-3 py-2 text-left font-medium text-slate-700 dark:text-slate-300">{lang === "ps" || lang === "fa" ? "نام قلم" : "Item Name"}</th>
-                      <th className="px-3 py-2 text-left font-medium text-slate-700 dark:text-slate-300">{lang === "ps" || lang === "fa" ? "توضیحات فنی" : "Technical Description"}</th>
-                      <th className="px-3 py-2 text-left font-medium text-slate-700 dark:text-slate-300">{lang === "ps" || lang === "fa" ? "واحد" : "Unit"}</th>
-                      <th className="px-3 py-2 text-left font-medium text-slate-700 dark:text-slate-300">{lang === "ps" || lang === "fa" ? "مقدار" : "Quantity"}</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-200 dark:divide-slate-600">
-                    {items.map((item: any, index: number) => (
-                      <tr key={item.id}>
-                        <td className="px-3 py-2 text-slate-900 dark:text-slate-100">{index + 1}</td>
-                        <td className="px-3 py-2">
-                          {mode !== "view" ? (
-                            <input
-                              type="text"
-                              value={item.item_name}
-                              onChange={(e) => {
-                                const newItems = [...items];
-                                newItems[index].item_name = e.target.value;
-                                onChangeItems(newItems);
-                              }}
-                              className="w-full px-2 py-1 border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-700 text-slate-900 dark:text-slate-100 text-xs"
-                            />
-                          ) : (
-                            <span className="text-slate-900 dark:text-slate-100">{item.item_name}</span>
-                          )}
-                        </td>
-                        <td className="px-3 py-2">
-                          {mode !== "view" ? (
-                            <input
-                              type="text"
-                              value={item.technical_description || ""}
-                              onChange={(e) => {
-                                const newItems = [...items];
-                                newItems[index].technical_description = e.target.value;
-                                onChangeItems(newItems);
-                              }}
-                              className="w-full px-2 py-1 border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-700 text-slate-900 dark:text-slate-100 text-xs"
-                            />
-                          ) : (
-                            <span className="text-slate-900 dark:text-slate-100">{item.technical_description || "-"}</span>
-                          )}
-                        </td>
-                        <td className="px-3 py-2">
-                          {mode !== "view" ? (
-                            <input
-                              type="text"
-                              value={item.unit || ""}
-                              onChange={(e) => {
-                                const newItems = [...items];
-                                newItems[index].unit = e.target.value;
-                                onChangeItems(newItems);
-                              }}
-                              className="w-full px-2 py-1 border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-700 text-slate-900 dark:text-slate-100 text-xs"
-                            />
-                          ) : (
-                            <span className="text-slate-900 dark:text-slate-100">{item.unit || "-"}</span>
-                          )}
-                        </td>
-                        <td className="px-3 py-2">
-                          {mode !== "view" ? (
-                            <input
-                              type="number"
-                              value={item.quantity}
-                              onChange={(e) => {
-                                const newItems = [...items];
-                                newItems[index].quantity = parseFloat(e.target.value) || 0;
-                                onChangeItems(newItems);
-                              }}
-                              className="w-full px-2 py-1 border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-700 text-slate-900 dark:text-slate-100 text-xs"
-                            />
-                          ) : (
-                            <span className="text-slate-900 dark:text-slate-100">{item.quantity}</span>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-
-            <div className="mb-6">
-              <div className="flex items-center justify-between mb-3">
-                <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">{lang === "ps" || lang === "fa" ? "شرکت‌ها" : "Companies"}</h3>
-                {mode !== "view" && <button onClick={addBidder} className="px-3 py-1.5 bg-brand-600 hover:bg-brand-700 text-white rounded-lg text-xs font-medium transition-colors">{lang === "ps" || lang === "fa" ? "+ افزودن شرکت" : "+ Add Company"}</button>}
-              </div>
-              <div className="border border-slate-300 dark:border-slate-600 rounded-lg overflow-hidden">
-                <table className="w-full text-sm">
-                  <thead className="bg-slate-100 dark:bg-slate-700">
-                    <tr>
-                      <th className="px-3 py-2 text-left font-medium text-slate-700 dark:text-slate-300">{lang === "ps" || lang === "fa" ? "نام شرکت" : "Company Name"}</th>
-                      <th className="px-3 py-2 text-left font-medium text-slate-700 dark:text-slate-300">{lang === "ps" || lang === "fa" ? "آدرس" : "Address"}</th>
-                      <th className="px-3 py-2 text-left font-medium text-slate-700 dark:text-slate-300">{lang === "ps" || lang === "fa" ? "برنده" : "Winner"}</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-200 dark:divide-slate-600">
-                    {bidders.map((bidder: any, index: number) => (
-                      <tr key={bidder.id}>
-                        <td className="px-3 py-2">
-                          {mode !== "view" ? (
-                            <input
-                              type="text"
-                              value={bidder.name}
-                              onChange={(e) => {
-                                const newBidders = [...bidders];
-                                newBidders[index].name = e.target.value;
-                                onChangeBidders(newBidders);
-                              }}
-                              className="w-full px-2 py-1 border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-700 text-slate-900 dark:text-slate-100 text-xs"
-                            />
-                          ) : (
-                            <span className="text-slate-900 dark:text-slate-100">{bidder.name}</span>
-                          )}
-                        </td>
-                        <td className="px-3 py-2">
-                          {mode !== "view" ? (
-                            <input
-                              type="text"
-                              value={bidder.address || ""}
-                              onChange={(e) => {
-                                const newBidders = [...bidders];
-                                newBidders[index].address = e.target.value;
-                                onChangeBidders(newBidders);
-                              }}
-                              className="w-full px-2 py-1 border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-700 text-slate-900 dark:text-slate-100 text-xs"
-                            />
-                          ) : (
-                            <span className="text-slate-900 dark:text-slate-100">{bidder.address || "-"}</span>
-                          )}
-                        </td>
-                        <td className="px-3 py-2">
-                          {mode !== "view" ? (
-                            <input
-                              type="checkbox"
-                              checked={bidder.is_winner}
-                              onChange={(e) => {
-                                const newBidders = [...bidders];
-                                newBidders[index].is_winner = e.target.checked;
-                                onChangeBidders(newBidders);
-                              }}
-                              className="rounded border-slate-300 dark:border-slate-600"
-                            />
-                          ) : (
-                            <span className={bidder.is_winner ? "text-green-600 font-bold" : "text-slate-600"}>
-                              {bidder.is_winner ? (lang === "ps" || lang === "fa" ? "بله" : "Yes") : (lang === "ps" || lang === "fa" ? "خیر" : "No")}
-                            </span>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-
-            <div className="mb-6">
-              <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100 mb-3">{lang === "ps" || lang === "fa" ? "جدول مقایسه قیمت" : "Price Comparison Table"}</h3>
-              <div className="border border-slate-300 dark:border-slate-600 rounded-lg overflow-x-auto">
-                <table className="w-full text-sm">
-                  <thead className="bg-slate-100 dark:bg-slate-700">
-                    <tr>
-                      <th className="px-3 py-2 text-left font-medium text-slate-700 dark:text-slate-300 border border-slate-300 dark:border-slate-600">{lang === "ps" || lang === "fa" ? "قلم" : "Item"}</th>
-                      {bidders.map((bidder: any) => (
-                        <th key={bidder.id} className="px-3 py-2 text-center font-medium text-slate-700 dark:text-slate-300 border border-slate-300 dark:border-slate-600">{bidder.name}</th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-200 dark:divide-slate-600">
-                    {items.map((item: any) => (
-                      <tr key={item.id}>
-                        <td className="px-3 py-2 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-600">{item.item_name}</td>
-                        {bidders.map((bidder: any) => (
-                          <td key={bidder.id} className="px-3 py-2 text-center border border-slate-300 dark:border-slate-600">
-                            {mode !== "view" ? (
-                              <input
-                                type="number"
-                                step="0.01"
-                                value={bidderPrices[bidder.id]?.[item.id]?.unit_price || 0}
-                                onChange={(e) => updateBidderPrice(bidder.id, item.id, 'unit_price', parseFloat(e.target.value) || 0)}
-                                className="w-20 px-2 py-1 border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-700 text-slate-900 dark:text-slate-100 text-xs text-center"
-                              />
-                            ) : (
-                              <span className="text-slate-900 dark:text-slate-100">{(bidderPrices[bidder.id]?.[item.id]?.unit_price || 0).toFixed(2)}</span>
-                            )}
-                          </td>
-                        ))}
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-
-            <div className="mb-6">
-              <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">{lang === "ps" || lang === "fa" ? "پیشنهاد اعطا" : "Award Recommendation"}</label>
-              {mode === "view" ? <p className="text-slate-900 dark:text-slate-100">{formData.award_recommendation || "-"}</p> : <textarea value={formData.award_recommendation} onChange={(e) => onChangeFormData({ ...formData, award_recommendation: e.target.value })} rows={3} className="w-full px-3 py-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-slate-100 text-sm" />}
-            </div>
-
-            <div className="grid grid-cols-3 gap-4 pt-4 border-t border-slate-300 dark:border-slate-600">
-              <div className="text-center">
-                <div className="h-16 border-b border-slate-300 dark:border-slate-600 mb-2"></div>
-                <p className="text-xs text-slate-600 dark:text-slate-400">{lang === "ps" || lang === "fa" ? "تایید کننده" : "Certifier"}</p>
-              </div>
-              <div className="text-center">
-                <div className="h-16 border-b border-slate-300 dark:border-slate-600 mb-2"></div>
-                <p className="text-xs text-slate-600 dark:text-slate-400">{lang === "ps" || lang === "fa" ? "منظور کننده ۱" : "Approver 1"}</p>
-              </div>
-              <div className="text-center">
-                <div className="h-16 border-b border-slate-300 dark:border-slate-600 mb-2"></div>
-                <p className="text-xs text-slate-600 dark:text-slate-400">{lang === "ps" || lang === "fa" ? "منظور کننده ۲" : "Approver 2"}</p>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <div className="flex items-center justify-end gap-3 px-6 py-4 border-t border-slate-200 dark:border-slate-700">
-          {mode === "view" && <button onClick={onPrint} className="px-4 py-2 bg-brand-600 hover:bg-brand-700 text-white rounded-lg text-sm font-medium transition-colors">{lang === "ps" || lang === "fa" ? "چاپ" : "Print"}</button>}
-          {mode !== "view" && <button onClick={onSave} className="px-4 py-2 bg-brand-600 hover:bg-brand-700 text-white rounded-lg text-sm font-medium transition-colors">{lang === "ps" || lang === "fa" ? "ذخیره" : "Save"}</button>}
-          <button onClick={onClose} className="px-4 py-2 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg text-sm font-medium transition-colors">{lang === "ps" || lang === "fa" ? "بستن" : "Close"}</button>
-        </div>
-      </div>
-    </div>
-  );
-}
 
 function M2FormModal({ mode, formData, items, onChangeFormData, onChangeItems, onSave, onClose, onPrint, lang, isRTL }: any) {
   const addItem = () => {
@@ -3537,14 +2822,22 @@ function M3FormModal({ mode, formData, items, onChangeFormData, onChangeItems, o
   );
 }
 
-function M3HFormTab({ forms, pagination, onPageChange, onCreate, onView, onEdit, onDelete, onPrint, lang, isRTL }: any) {
+function M3HFormTab({ forms, pagination, onPageChange, onSearch, onCreate, onView, onEdit, onDelete, onPrint, lang, isRTL }: any) {
   const { current_page, last_page, per_page, total } = pagination;
 
   return (
     <div>
-      <div className="flex items-center justify-between mb-4">
+      <div className="flex items-center justify-between mb-4 gap-3 flex-wrap">
         <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">فورم - م-3 (ه)/بیع مطلق</h2>
-        <button onClick={onCreate} className="px-4 py-2 bg-brand-600 hover:bg-brand-700 text-white rounded-lg text-sm font-medium transition-colors">{lang === "ps" || lang === "fa" ? "جدید +" : "+ New"}</button>
+        <div className="flex items-center gap-2">
+          <input
+            type="text"
+            placeholder={lang === "ps" || lang === "fa" ? "جستجو..." : "Search..."}
+            onChange={(e) => onSearch?.(e.target.value)}
+            className="px-3 py-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 text-sm"
+          />
+          <button onClick={onCreate} className="px-4 py-2 bg-brand-600 hover:bg-brand-700 text-white rounded-lg text-sm font-medium transition-colors">{lang === "ps" || lang === "fa" ? "جدید +" : "+ New"}</button>
+        </div>
       </div>
 
       <div className="bg-white dark:bg-slate-800 rounded-xl shadow-sm border border-slate-200 dark:border-slate-700 overflow-hidden">

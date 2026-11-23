@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Company;
 use App\Models\CompanyViolation;
+use App\Support\TableQuery;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
@@ -28,20 +29,21 @@ class CompanyController extends Controller
             $query->where('eligibility_status', $request->input('eligibility_status'));
         }
 
+        if ($request->filled('exclude_eligibility_status')) {
+            $query->where('eligibility_status', '!=', $request->input('exclude_eligibility_status'));
+        }
+
         if ($request->filled('company_type')) {
             $query->where('company_type', $request->input('company_type'));
         }
 
-        $size = min(max((int) $request->input('pageSize', 25), 1), 100);
-        $companies = $query->orderByDesc('id')->paginate($size);
+        $size = TableQuery::pageSize($request);
+        TableQuery::applySort($query, $request, ['id', 'legal_name', 'registration_no', 'company_type', 'contact_person', 'eligibility_status', 'created_at']);
+        $companies = $query->paginate($size);
 
         return response()->json([
             'data' => $companies->items(),
-            'meta' => [
-                'page' => $companies->currentPage(),
-                'pageSize' => $companies->perPage(),
-                'total' => $companies->total(),
-            ],
+            'meta' => TableQuery::meta($companies),
         ]);
     }
 

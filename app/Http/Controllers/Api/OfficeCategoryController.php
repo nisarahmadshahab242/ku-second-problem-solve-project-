@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\OfficeCategory;
+use App\Support\TableQuery;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
 
@@ -25,16 +26,13 @@ class OfficeCategoryController extends Controller
             $query->where('active', $request->boolean('active'));
         }
 
-        $size = min(max((int) $request->input('pageSize', 25), 1), 100);
-        $categories = $query->orderByDesc('id')->paginate($size);
+        $size = TableQuery::pageSize($request);
+        TableQuery::applySort($query, $request, ['id', 'name', 'code', 'created_at']);
+        $categories = $query->paginate($size);
 
         return response()->json([
             'data' => $categories->items(),
-            'meta' => [
-                'page' => $categories->currentPage(),
-                'pageSize' => $categories->perPage(),
-                'total' => $categories->total(),
-            ],
+            'meta' => TableQuery::meta($categories),
         ]);
     }
 

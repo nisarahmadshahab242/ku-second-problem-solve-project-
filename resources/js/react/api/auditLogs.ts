@@ -1,5 +1,7 @@
 // Audit Logs API using the existing api function from AppContext
 
+import { apiPaged, type PagedResult, type TableParams } from "./http";
+
 const API_URL = "/api/v1";
 const TOKEN_KEY = "pms_access_token";
 
@@ -52,5 +54,9 @@ export const auditLogsApi = {
     const url = `/audit-logs${searchParams.toString() ? `?${searchParams.toString()}` : ''}`;
     const response = await api(url);
     return Array.isArray(response) ? response : response?.data || [];
+  },
+
+  listPaged: async (params?: TableParams): Promise<PagedResult<AuditLog>> => {
+    return apiPaged<AuditLog>('/audit-logs', params);
   },
 };

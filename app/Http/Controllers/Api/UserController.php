@@ -8,6 +8,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
+use App\Support\TableQuery;
 
 class UserController extends Controller
 {
@@ -36,8 +37,9 @@ class UserController extends Controller
             $query->where('office_id', $request->input('office_id'));
         }
 
-        $size = min(max((int) $request->input('pageSize', 25), 1), 100);
-        $users = $query->orderByDesc('id')->paginate($size);
+        $size = TableQuery::pageSize($request);
+        TableQuery::applySort($query, $request, ['id', 'username', 'name', 'email', 'role', 'active', 'created_at']);
+        $users = $query->paginate($size);
 
         // Hide passwords from response
         $users->getCollection()->transform(function ($user) {
@@ -47,11 +49,7 @@ class UserController extends Controller
 
         return response()->json([
             'data' => $users->items(),
-            'meta' => [
-                'page' => $users->currentPage(),
-                'pageSize' => $users->perPage(),
-                'total' => $users->total(),
-            ],
+            'meta' => TableQuery::meta($users),
         ]);
     }
 
@@ -143,6 +141,15 @@ class UserController extends Controller
                 'error' => [
                     'code' => 'CANNOT_DELETE_SELF',
                     'message' => 'You cannot delete your own account.'
+                ]
+            ], 422);
+        }
+
+        if ($user->isAdmin()) {
+            return response()->json([
+                'error' => [
+                    'code' => 'CANNOT_DELETE_ADMIN',
+                    'message' => 'System Administrator accounts cannot be deleted.'
                 ]
             ], 422);
         }

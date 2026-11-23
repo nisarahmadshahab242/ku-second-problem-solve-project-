@@ -21,17 +21,37 @@ export default function Users() {
   const [users, setUsers] = useState<ApiUser[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [meta, setMeta] = useState({ page: 1, pageSize: 10, total: 0, totalPages: 1 });
+  const [q, setQ] = useState("");
+  const [debouncedQ, setDebouncedQ] = useState("");
+  const [currentPage, setCurrentPage] = useState(1);
+  const [sortBy, setSortBy] = useState<string>("id");
+  const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
+  const pageSize = 10;
   const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState<ApiUser | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<ApiUser | null>(null);
   const [resetPwd, setResetPwd] = useState<ApiUser | null>(null);
 
-  const fetchData = async () => {
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedQ(q), 400);
+    return () => clearTimeout(t);
+  }, [q]);
+
+  const fetchData = async (page = currentPage) => {
     try {
       setLoading(true);
       setError(null);
-      const usersData = await usersApi.list();
+      const { data: usersData, meta: m } = await usersApi.listPaged({
+        page,
+        pageSize,
+        q: debouncedQ || undefined,
+        sortBy,
+        sortDir,
+      });
       setUsers(usersData);
+      setMeta(m);
+      setCurrentPage(m.page);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load users');
       console.error('Data fetch error:', err);
@@ -41,8 +61,16 @@ export default function Users() {
   };
 
   useEffect(() => {
-    fetchData();
-  }, []);
+    fetchData(1);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [debouncedQ, sortBy, sortDir]);
+
+  const totalPages = meta.totalPages || 1;
+
+  const toggleSort = (col: string) => {
+    if (sortBy === col) setSortDir((d) => (d === "asc" ? "desc" : "asc"));
+    else { setSortBy(col); setSortDir("asc"); }
+  };
 
   return (
     <div className="space-y-5">
@@ -51,7 +79,15 @@ export default function Users() {
           <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">{lang === "en" ? "System Users" : lang === "ps" ? "د سیستم کاروونکي" : "کاربران سیستم"}</h2>
           <p className="text-xs text-slate-500 dark:text-slate-400">{lang === "en" ? "User management with role-based access control" : lang === "ps" ? "User management with role-based access control" : "User management with role-based access control"}</p>
         </div>
-        <Button onClick={() => setCreating(true)} icon={<span>＋</span>}>{lang === "en" ? "New User" : lang === "ps" ? "نوی کاروونکی" : "کاربر جدید"}</Button>
+        <div className="flex items-center gap-2">
+          <Input
+            placeholder={lang === "en" ? "Search users..." : lang === "ps" ? "د کاروونکو لټون..." : "جستجوی کاربران..."}
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            className="w-56"
+          />
+          <Button onClick={() => setCreating(true)} icon={<span>＋</span>}>{lang === "en" ? "New User" : lang === "ps" ? "نوی کاروونکی" : "کاربر جدید"}</Button>
+        </div>
       </Card>
 
       {loading ? (
@@ -74,9 +110,9 @@ export default function Users() {
             <table className="w-full text-sm">
               <thead className="bg-slate-50 border-b border-slate-200 text-xs text-slate-600 uppercase dark:bg-slate-900/50 dark:border-slate-700 dark:text-slate-400">
                 <tr>
-                  <th className="text-right px-4 py-3 font-semibold">{lang === "en" ? "User" : lang === "ps" ? "کاروونکی" : "کاربر"}</th>
-                  <th className="text-right px-4 py-3 font-semibold">{lang === "en" ? "Email" : lang === "ps" ? "ایمیل" : "ایمیل"}</th>
-                  <th className="text-right px-4 py-3 font-semibold">{lang === "en" ? "Role" : lang === "ps" ? "رول" : "نقش"}</th>
+                  <th className="text-right px-4 py-3 font-semibold cursor-pointer select-none" onClick={() => toggleSort("name")}>{lang === "en" ? "User" : lang === "ps" ? "کاروونکی" : "کاربر"}{sortBy === "name" ? (sortDir === "asc" ? " ↑" : " ↓") : ""}</th>
+                  <th className="text-right px-4 py-3 font-semibold cursor-pointer select-none" onClick={() => toggleSort("email")}>{lang === "en" ? "Email" : lang === "ps" ? "ایمیل" : "ایمیل"}{sortBy === "email" ? (sortDir === "asc" ? " ↑" : " ↓") : ""}</th>
+                  <th className="text-right px-4 py-3 font-semibold cursor-pointer select-none" onClick={() => toggleSort("role")}>{lang === "en" ? "Role" : lang === "ps" ? "رول" : "نقش"}{sortBy === "role" ? (sortDir === "asc" ? " ↑" : " ↓") : ""}</th>
                   <th className="text-right px-4 py-3 font-semibold">{lang === "en" ? "Status" : lang === "ps" ? "حالت" : "وضعیت"}</th>
                   <th className="text-left px-4 py-3 font-semibold">{lang === "en" ? "Actions" : lang === "ps" ? "عملونه" : "عملیات"}</th>
                 </tr>
@@ -104,13 +140,38 @@ export default function Users() {
                       <div className="flex items-center gap-1 justify-end">
                         <Button size="sm" variant="ghost" onClick={() => setEditing(u)}>{lang === "en" ? "Edit" : lang === "ps" ? "سمول" : "ویرایش"}</Button>
                         <Button size="sm" variant="ghost" onClick={() => setResetPwd(u)}>{lang === "en" ? "Password" : lang === "ps" ? "پټنوم" : "رمز عبور"}</Button>
-                        <Button size="sm" variant="ghost" className="text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-900/20" onClick={() => setConfirmDelete(u)}>{lang === "en" ? "Delete" : lang === "ps" ? "حذف" : "حذف"}</Button>
+                        {u.role !== "admin" && (
+                          <Button size="sm" variant="ghost" className="text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-900/20" onClick={() => setConfirmDelete(u)}>{lang === "en" ? "Delete" : lang === "ps" ? "حذف" : "حذف"}</Button>
+                        )}
                       </div>
                     </td>
                   </tr>
                 ))}
               </tbody>
             </table>
+          </div>
+        )}
+        {users.length > 0 && totalPages > 1 && (
+          <div className="flex items-center justify-between px-4 py-3 border-t border-slate-200 dark:border-slate-700">
+            <div className="text-sm text-slate-600 dark:text-slate-400">
+              {lang === "en" ? `Page ${currentPage} of ${totalPages} (${meta.total} total)` :
+               lang === "ps" ? `پاڼه ${currentPage} له ${totalPages}` :
+               `صفحه ${currentPage} از ${totalPages}`}
+            </div>
+            <div className="flex items-center gap-2">
+              <Button size="sm" variant="secondary" onClick={() => fetchData(Math.max(1, currentPage - 1))} disabled={currentPage === 1}>
+                {lang === "en" ? "Previous" : lang === "ps" ? "مخکینی" : "قبلی"}
+              </Button>
+              {Array.from({ length: Math.min(totalPages, 7) }, (_, i) => {
+                const page = totalPages <= 7 ? i + 1 : currentPage <= 4 ? i + 1 : currentPage >= totalPages - 3 ? totalPages - 6 + i : currentPage - 3 + i;
+                return (
+                  <Button key={page} size="sm" variant={currentPage === page ? "primary" : "ghost"} onClick={() => fetchData(page)} className="min-w-[32px]">{page}</Button>
+                );
+              })}
+              <Button size="sm" variant="secondary" onClick={() => fetchData(Math.min(totalPages, currentPage + 1))} disabled={currentPage === totalPages}>
+                {lang === "en" ? "Next" : lang === "ps" ? "راتلونکی" : "بعدی"}
+              </Button>
+            </div>
           </div>
         )}
       </Card>

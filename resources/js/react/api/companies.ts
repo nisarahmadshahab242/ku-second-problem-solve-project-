@@ -1,4 +1,5 @@
 // Companies API using the existing api function from AppContext
+import { apiPaged, type PagedResult, type TableParams } from "./http";
 
 const API_URL = "/api/v1";
 const TOKEN_KEY = "pms_access_token";
@@ -54,14 +55,24 @@ export interface CompanySingleResponse {
 }
 
 export const companiesApi = {
-  list: async (params?: { q?: string; eligibility_status?: string }): Promise<Company[]> => {
+  list: async (params?: { q?: string; eligibility_status?: string; company_type?: string; exclude_eligibility_status?: string; page?: number; pageSize?: number; sortBy?: string; sortDir?: "asc" | "desc" }): Promise<Company[]> => {
     const searchParams = new URLSearchParams();
     if (params?.q) searchParams.append('q', params.q);
     if (params?.eligibility_status) searchParams.append('eligibility_status', params.eligibility_status);
+    if (params?.company_type) searchParams.append('company_type', params.company_type);
+    if (params?.exclude_eligibility_status) searchParams.append('exclude_eligibility_status', params.exclude_eligibility_status);
+    if (params?.page) searchParams.append('page', String(params.page));
+    if (params?.pageSize) searchParams.append('pageSize', String(params.pageSize));
+    if (params?.sortBy) searchParams.append('sortBy', params.sortBy);
+    if (params?.sortDir) searchParams.append('sortDir', params.sortDir);
     
     const url = `/companies${searchParams.toString() ? `?${searchParams.toString()}` : ''}`;
     const response = await api(url);
     return Array.isArray(response) ? response : response?.data || [];
+  },
+
+  listPaged: async (params?: TableParams): Promise<PagedResult<Company>> => {
+    return apiPaged<Company>('/companies', params);
   },
 
   get: async (id: number): Promise<Company> => {

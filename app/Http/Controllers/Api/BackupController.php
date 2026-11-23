@@ -72,7 +72,7 @@ class BackupController extends Controller
                 'storage_path' => 'backups/' . $jsonFileName,
                 'checksum' => md5(json_encode($backupData)),
                 'status' => 'completed',
-                'created_by' => auth()->id() ?? 1,
+                'created_by' => $request->user()->id ?? null,
                 'retention_until' => now()->addDays(30),
             ]);
 
@@ -81,10 +81,11 @@ class BackupController extends Controller
                 'message' => 'Backup created successfully',
                 'data' => [
                     'id' => $backup->id,
+                    'status' => $backup->status,
                     'json_file' => $jsonFileName,
                     'file_size' => $backup->getHumanFileSize(),
                 ]
-            ]);
+            ], 201);
         } catch (\Exception $e) {
             return response()->json([
                 'success' => false,
@@ -278,27 +279,32 @@ class BackupController extends Controller
     private function generateBackupData(): array
     {
         $data = [];
-        
-        // Get all tables
-        $tables = DB::select("SHOW TABLES");
+
+        // Get all tables (portable across MySQL versions/databases)
         $databaseName = DB::getDatabaseName();
-        
+        $tables = DB::select(
+            'SELECT TABLE_NAME AS table_name FROM information_schema.TABLES WHERE TABLE_SCHEMA = ?',
+            [$databaseName]
+        );
+
         foreach ($tables as $table) {
-            $tableName = $table->{'Tables_in_' . $databaseName};
-            
+            $tableName = $table->table_name;
+
             // Skip migrations table
             if ($tableName === 'migrations') {
                 continue;
             }
-            
-            $columns = DB::select("SHOW COLUMNS FROM {$tableName}");
-            $records = DB::table($tableName)->get()->toArray();
-            
-            $data[$tableName] = [
-                'columns' => $columns,
-                'records' => $records,
-                'count' => count($records),
-            ];
+
+            try {
+                $records = DB::table($tableName)->get()->toArray();
+                $data[$tableName] = [
+                    'records' => $records,
+                    'count' => count($records),
+                ];
+            } catch (\Throwable $e) {
+                // Skip tables that cannot be read (e.g. views or permission issues)
+                continue;
+            }
         }
         
         return [

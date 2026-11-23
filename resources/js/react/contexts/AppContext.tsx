@@ -102,7 +102,7 @@ const officeFrom = (x:any):Office => ({id:id(x.id),categoryId:id(x.office_catego
 const officeItemFrom = (x:any):OfficeItem => ({id:id(x.id),officeId:id(x.office_id),procurementOrderId:x.procurement_order_id?id(x.procurement_order_id):"",itemName:x.item_name,category:x.category,quantity:Number(x.quantity),unitPrice:Number(x.unit_price),currency:x.currency,totalValue:Number(x.total_value),receivedDate:x.received_date,condition:x.condition,createdAt:x.created_at});
 const empty = (): AppData => emptyData();
 
-interface AppContextValue { data: AppData; currentUser: User | null; loading: boolean; login:(username:string,password:string)=>Promise<{ok:boolean;error?:string}>; logout:()=>void; updateData:(updater:(d:AppData)=>AppData,audit?:Omit<AuditLog,"id"|"userId"|"username"|"timestamp">,immediateSync?:boolean)=>void; resetData:()=>Promise<void>; manageUser:(u:User,password?:string)=>Promise<void>; deleteUser:(id:string)=>Promise<void>; manageVendor:(v:Vendor)=>Promise<void>; deleteVendor:(id:string)=>Promise<void>; changePassword:(currentPassword:string,newPassword:string)=>Promise<{ok:boolean;error?:string}>; manageOfficeCategory:(c:OfficeCategory)=>Promise<void>; deleteOfficeCategory:(id:string)=>Promise<void>; manageOffice:(o:Office)=>Promise<void>; deleteOffice:(id:string)=>Promise<void>; createPurchaseRequest:(request:Omit<PurchaseRequest,"id"|"createdAt"|"createdBy"|"updatedAt">)=>Promise<any>; updatePurchaseRequest:(id:string,request:Partial<PurchaseRequest>)=>Promise<void>; deletePurchaseRequest:(id:string)=>Promise<void>; addLineItem:(requestId:string,item:Omit<LineItem,"id"|"createdAt">)=>Promise<void>; updateLineItem:(itemId:string,item:Partial<LineItem>)=>Promise<void>; deleteLineItem:(itemId:string)=>Promise<void>; addFormVendor:(requestId:string,vendor:Omit<FormVendor,"id"|"createdAt">)=>Promise<void>; submitVendorQuote:(requestId:string,vendorId:string,quotes:Record<string,number>)=>Promise<void>; getComparison:(requestId:string)=>Promise<any>; approveForm:(requestId:string,step:string,approval:{approverName:string;signature:string;date:string;remarks:string})=>Promise<void>; softDelete:(entityType:keyof AppData,id:string)=>Promise<void>; restore:(entityType:keyof AppData,id:string)=>Promise<void>; permanentDelete:(entityType:keyof AppData,id:string)=>Promise<void>; createBackup:()=>string; restoreFromBackup:()=>boolean; }
+interface AppContextValue { data: AppData; currentUser: User | null; loading: boolean; login:(username:string,password:string)=>Promise<{ok:boolean;error?:string}>; logout:()=>void; updateData:(updater:(d:AppData)=>AppData,audit?:Omit<AuditLog,"id"|"userId"|"username"|"timestamp">,immediateSync?:boolean)=>void; resetData:()=>Promise<void>; manageUser:(u:User,password?:string)=>Promise<void>; deleteUser:(id:string)=>Promise<void>; manageVendor:(v:Vendor)=>Promise<void>; deleteVendor:(id:string)=>Promise<void>; changePassword:(currentPassword:string,newPassword:string)=>Promise<{ok:boolean;error?:string}>; manageOfficeCategory:(c:OfficeCategory)=>Promise<void>; deleteOfficeCategory:(id:string)=>Promise<void>; manageOffice:(o:Office)=>Promise<void>; deleteOffice:(id:string)=>Promise<void>; createPurchaseRequest:(request:Omit<PurchaseRequest,"id"|"createdAt"|"createdBy"|"updatedAt">)=>Promise<any>; updatePurchaseRequest:(id:string,request:Partial<PurchaseRequest>)=>Promise<void>; deletePurchaseRequest:(id:string)=>Promise<void>; addLineItem:(requestId:string,item:Omit<LineItem,"id"|"createdAt">)=>Promise<void>; updateLineItem:(itemId:string,item:Partial<LineItem>)=>Promise<void>; deleteLineItem:(itemId:string)=>Promise<void>; addFormVendor:(requestId:string,vendor:Omit<FormVendor,"id"|"createdAt">)=>Promise<void>; submitVendorQuote:(requestId:string,vendorId:string,quotes:Record<string,number>)=>Promise<void>; approveForm:(requestId:string,step:string,approval:{approverName:string;signature:string;date:string;remarks:string})=>Promise<void>; softDelete:(entityType:keyof AppData,id:string)=>Promise<void>; restore:(entityType:keyof AppData,id:string)=>Promise<void>; permanentDelete:(entityType:keyof AppData,id:string)=>Promise<void>; createBackup:()=>string; restoreFromBackup:()=>boolean; }
 const AppContext=createContext<AppContextValue|null>(null);
 
 export function AppProvider({children}:{children:ReactNode}) {
@@ -190,7 +190,6 @@ export function AppProvider({children}:{children:ReactNode}) {
       lineItems: currentData.lineItems,
       formVendors: currentData.formVendors,
       vendorQuoteLines: currentData.vendorQuoteLines,
-      comparisonResults: currentData.comparisonResults,
       approvalWorkflows: currentData.approvalWorkflows,
       formAuditLogs: currentData.formAuditLogs
     }));
@@ -356,7 +355,6 @@ export function AppProvider({children}:{children:ReactNode}) {
   const deleteLineItem=useCallback(async(itemId:string)=>{await api(`/line-items/${itemId}`,{method:"DELETE"});await refresh();},[refresh]);
   const addFormVendor=useCallback(async(requestId:string,vendor:Omit<FormVendor,"id"|"createdAt">)=>{await api(`/purchase-requests/${requestId}/vendors`,{method:"POST",body:JSON.stringify(vendor)});await refresh();},[refresh]);
   const submitVendorQuote=useCallback(async(requestId:string,vendorId:string,quotes:Record<string,number>)=>{await api(`/purchase-requests/${requestId}/vendors/${vendorId}/quotes`,{method:"POST",body:JSON.stringify({quotes})});await refresh();},[refresh]);
-  const getComparison=useCallback(async(requestId:string)=>{return await api(`/purchase-requests/${requestId}/comparison`);},[]);
   const approveForm=useCallback(async(requestId:string,step:string,approval:{approverName:string;signature:string;date:string;remarks:string})=>{await api(`/purchase-requests/${requestId}/approve`,{method:"POST",body:JSON.stringify({step,...approval})});await refresh();},[refresh]);
   
   // Soft delete function - marks item as deleted instead of removing it
@@ -376,7 +374,6 @@ export function AppProvider({children}:{children:ReactNode}) {
       lineItems: 'line-items',
       formVendors: 'form-vendors',
       vendorQuoteLines: 'vendor-quote-lines',
-      comparisonResults: 'comparison-results',
       approvalWorkflows: 'approval-workflows',
       formAuditLogs: 'form-audit-logs',
       auditLogs: 'audit-logs',
@@ -416,7 +413,6 @@ export function AppProvider({children}:{children:ReactNode}) {
       lineItems: 'line-items',
       formVendors: 'form-vendors',
       vendorQuoteLines: 'vendor-quote-lines',
-      comparisonResults: 'comparison-results',
       approvalWorkflows: 'approval-workflows',
       formAuditLogs: 'form-audit-logs',
       auditLogs: 'audit-logs',
@@ -456,7 +452,6 @@ export function AppProvider({children}:{children:ReactNode}) {
       lineItems: 'line-items',
       formVendors: 'form-vendors',
       vendorQuoteLines: 'vendor-quote-lines',
-      comparisonResults: 'comparison-results',
       approvalWorkflows: 'approval-workflows',
       formAuditLogs: 'form-audit-logs',
       auditLogs: 'audit-logs',
@@ -479,7 +474,7 @@ export function AppProvider({children}:{children:ReactNode}) {
     }
   },[updateData]);
   
-  return <AppContext.Provider value={{data,currentUser,loading,login,logout,updateData,resetData,manageUser,deleteUser,manageVendor,deleteVendor,changePassword,manageOfficeCategory,deleteOfficeCategory,manageOffice,deleteOffice,createPurchaseRequest,updatePurchaseRequest,deletePurchaseRequest,addLineItem,updateLineItem,deleteLineItem,addFormVendor,submitVendorQuote,getComparison,approveForm,softDelete,restore,permanentDelete,createBackup,restoreFromBackup}}>{children}</AppContext.Provider>;
+  return <AppContext.Provider value={{data,currentUser,loading,login,logout,updateData,resetData,manageUser,deleteUser,manageVendor,deleteVendor,changePassword,manageOfficeCategory,deleteOfficeCategory,manageOffice,deleteOffice,createPurchaseRequest,updatePurchaseRequest,deletePurchaseRequest,addLineItem,updateLineItem,deleteLineItem,addFormVendor,submitVendorQuote,approveForm,softDelete,restore,permanentDelete,createBackup,restoreFromBackup}}>{children}</AppContext.Provider>;
 }
 async function syncCollection<T extends {id:string}>(before:T[],after:T[],resource:string,payload:(x:T)=>unknown){
   const old=new Map(before.map(x=>[x.id,x])); 

@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Vendor;
+use App\Support\TableQuery;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
 
@@ -32,16 +33,13 @@ class VendorController extends Controller
             $query->where('company_id', $request->input('company_id'));
         }
 
-        $size = min(max((int) $request->input('pageSize', 25), 1), 100);
-        $vendors = $query->orderByDesc('id')->paginate($size);
+        $size = TableQuery::pageSize($request);
+        TableQuery::applySort($query, $request, ['id', 'account_no', 'tax_id', 'verification_status', 'created_at']);
+        $vendors = $query->paginate($size);
 
         return response()->json([
             'data' => $vendors->items(),
-            'meta' => [
-                'page' => $vendors->currentPage(),
-                'pageSize' => $vendors->perPage(),
-                'total' => $vendors->total(),
-            ],
+            'meta' => TableQuery::meta($vendors),
         ]);
     }
 

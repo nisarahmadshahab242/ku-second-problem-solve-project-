@@ -1,133 +1,134 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { useToast } from "../contexts/ToastContext";
 import { useI18n } from "../contexts/I18nContext";
 import { Button, Card } from "../components/ui";
-import { trashedApi, type TrashedItem as ApiTrashedItem } from "../api/trashed";
+
+const API_URL = "/api/v1";
+const TOKEN_KEY = "pms_access_token";
+
+const api = async (path: string, init: RequestInit = {}): Promise<any> => {
+  const token = sessionStorage.getItem(TOKEN_KEY);
+  const headers: Record<string, string> = {
+    Accept: "application/json",
+    ...(init.headers as Record<string, string> || {})
+  };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  if (init.body && !(init.body instanceof FormData)) headers["Content-Type"] = "application/json";
+
+  const res = await fetch(`${API_URL}${path}`, { ...init, headers });
+  if (res.status === 204) return null;
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(body?.error?.message || `API request failed: ${res.status}`);
+  }
+  return body;
+};
 
 type DeletedItem = {
   id: number;
   type: string;
-  resource: string;
   name: string;
-  deletedAt: string;
-  deletedBy: string;
-  originalData: ApiTrashedItem;
+  deleted_at: string;
+  data: any;
+};
+
+type TableMeta = {
+  page: number;
+  pageSize: number;
+  total: number;
+  totalPages: number;
 };
 
 const TYPE_LABELS: Record<string, { fa: string; ps: string; en: string }> = {
   users: { fa: "کاربر / User", ps: "کاروونکی / User", en: "User" },
   companies: { fa: "شرکت / Company", ps: "شرکت / Company", en: "Company" },
   contracts: { fa: "قرارداد / Contract", ps: "قرارداد / Contract", en: "Contract" },
-  'procurement-orders': { fa: "سفارش / Order", ps: "سفارش / Order", en: "Order" },
+  orders: { fa: "سفارش / Order", ps: "سفارش / Order", en: "Order" },
   vendors: { fa: "فروشنده / Vendor", ps: "وېنډر / Vendor", en: "Vendor" },
   'inventory-items': { fa: "موجودی انبار / Inventory", ps: "موجودی انبار / Inventory", en: "Inventory" },
   'office-categories': { fa: "دسته‌بندی دفتر / Office Category", ps: "دسته دفتر / Office Category", en: "Office Category" },
   offices: { fa: "دفتر / Office", ps: "دفتر / Office", en: "Office" },
   'inventory-locations': { fa: "مکان انبار / Inventory Location", ps: "مکان انبار / Inventory Location", en: "Inventory Location" },
-  'procurement-forms-rfq': { fa: "فرم درخواست قیمت / RFQ Form", ps: "فرم درخواست قیمت / RFQ Form", en: "RFQ Form" },
-  'procurement-forms-m2': { fa: "فرم م-2 / M2 Form", ps: "فرم م-2 / M2 Form", en: "M2 Form" },
-  'procurement-forms-evaluation': { fa: "فرم ارزیابی / Evaluation Form", ps: "فرم ارزیابی / Evaluation Form", en: "Evaluation Form" },
+  'rfq-form': { fa: "فرم درخواست قیمت / RFQ Form", ps: "فرم درخواست قیمت / RFQ Form", en: "RFQ Form" },
+  'm2-form': { fa: "فرم م-2 / M2 Form", ps: "فرم م-2 / M2 Form", en: "M2 Form" },
+  'evaluation-form': { fa: "فرم ارزیابی / Evaluation Form", ps: "فرم ارزیابی / Evaluation Form", en: "Evaluation Form" },
+  'm3-form': { fa: "فرم م-3 / M3 Form", ps: "فرم م-3 / M3 Form", en: "M3 Form" },
+  'm3h-form': { fa: "فرم م-3(ه) / M3(H) Form", ps: "فرم م-3(ه) / M3(H) Form", en: "M3(H) Form" },
 };
 
 const TYPE_ICONS: Record<string, string> = {
   users: "👤",
   companies: "🏢",
   contracts: "📑",
-  'procurement-orders': "📦",
+  orders: "📦",
   vendors: "🤝",
   'inventory-items': "📦",
   'office-categories': "📁",
   offices: "🏢",
   'inventory-locations': "📍",
-  'procurement-forms-rfq': "📋",
-  'procurement-forms-m2': "📝",
-  'procurement-forms-evaluation': "📊",
+  'rfq-form': "📋",
+  'm2-form': "📝",
+  'evaluation-form': "📊",
+  'm3-form': "📄",
+  'm3h-form': "📄",
 };
+
+const TYPE_OPTIONS = [
+  { value: "all", en: "All Types", fa: "همه انواع", ps: "ټول ډولونه" },
+  ...Object.keys(TYPE_LABELS).map((value) => ({
+    value,
+    en: TYPE_LABELS[value].en,
+    fa: TYPE_LABELS[value].fa,
+    ps: TYPE_LABELS[value].ps,
+  })),
+];
 
 export default function RecycleBin() {
   const { toast } = useToast();
   const { lang } = useI18n();
   const [selectedType, setSelectedType] = useState<string>("all");
-  const [deletedItems, setDeletedItems] = useState<DeletedItem[]>([]);
+  const [search, setSearch] = useState("");
+  const [page, setPage] = useState(1);
+  const [items, setItems] = useState<DeletedItem[]>([]);
+  const [meta, setMeta] = useState<TableMeta>({ page: 1, pageSize: 10, total: 0, totalPages: 1 });
   const [loading, setLoading] = useState(false);
 
-  const RESOURCES = ['users', 'companies', 'contracts', 'procurement-orders', 'vendors', 'inventory-items', 'office-categories', 'offices', 'inventory-locations', 'procurement-forms-rfq', 'procurement-forms-m2', 'procurement-forms-evaluation'];
-
-  // Fetch deleted items from backend
-  const fetchDeletedItems = async () => {
+  const fetchDeletedItems = useCallback(async (targetPage = page, type = selectedType, q = search) => {
     setLoading(true);
-    const items: DeletedItem[] = [];
-
-    for (const resource of RESOURCES) {
-      try {
-        let result: ApiTrashedItem[];
-        
-        // Special handling for procurement forms
-        if (resource.startsWith('procurement-forms-')) {
-          const formType = resource.replace('procurement-forms-', '');
-          result = await trashedApi.listProcurementForm(formType);
-        } else {
-          result = await trashedApi.list(resource);
-        }
-        
-        result.forEach((item: ApiTrashedItem) => {
-          const name = getNameForItem(resource, item);
-          items.push({
-            id: item.id,
-            type: resource,
-            resource: resource,
-            name: name,
-            deletedAt: item.deleted_at,
-            deletedBy: "System",
-            originalData: item,
-          });
-        });
-      } catch (error) {
-        // Skip resources that don't support trashed or have errors
-      }
+    try {
+      const params = new URLSearchParams({
+        page: String(targetPage),
+        pageSize: "10",
+        type,
+      });
+      if (q.trim()) params.set("q", q.trim());
+      const body = await api(`/recycle-bin?${params.toString()}`);
+      setItems(Array.isArray(body?.data) ? body.data : []);
+      if (body?.meta) setMeta(body.meta);
+    } catch (error) {
+      console.error("Failed to load recycle bin:", error);
+      toast("Failed to load recycle bin", "error");
+    } finally {
+      setLoading(false);
     }
-
-    setDeletedItems(items.sort((a, b) => new Date(b.deletedAt).getTime() - new Date(a.deletedAt).getTime()));
-    setLoading(false);
-  };
+  }, [page, selectedType, search, toast]);
 
   useEffect(() => {
-    fetchDeletedItems();
-  }, []);
+    fetchDeletedItems(1);
+    setPage(1);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedType, search]);
 
-  const getNameForItem = (resource: string, item: any): string => {
-    switch (resource) {
-      case 'users': return item.name || item.username;
-      case 'companies': return item.legal_name || item.name;
-      case 'contracts': return item.title;
-      case 'procurement-orders': return item.title;
-      case 'vendors': return item.vendor_name || item.account_no;
-      case 'inventory-items': return item.name;
-      case 'office-categories': return item.name;
-      case 'offices': return item.name;
-      case 'inventory-locations': return item.name;
-      case 'procurement-forms-rfq': return item.number || item.id;
-      case 'procurement-forms-m2': return item.sequence_number || item.id;
-      case 'procurement-forms-evaluation': return item.reference_number || item.title || item.id;
-      default: return item.name || item.id;
-    }
-  };
-
-  const filteredItems = selectedType === "all" 
-    ? deletedItems 
-    : deletedItems.filter(item => item.type === selectedType);
+  useEffect(() => {
+    fetchDeletedItems(page);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [page]);
 
   const handleRestore = async (item: DeletedItem) => {
     try {
-      // Special handling for procurement forms
-      if (item.resource.startsWith('procurement-forms-')) {
-        const formType = item.resource.replace('procurement-forms-', '');
-        await trashedApi.restoreProcurementForm(formType, item.id);
-      } else {
-        await trashedApi.restore(item.resource, item.id);
-      }
+      await api(`/recycle-bin/restore/${item.type}/${item.id}`, { method: "POST" });
       toast(`${item.name} restored successfully`, "success");
-      await fetchDeletedItems();
+      await fetchDeletedItems(page);
     } catch (error) {
       toast(`Failed to restore ${item.name}`, "error");
     }
@@ -136,45 +137,43 @@ export default function RecycleBin() {
   const handlePermanentDelete = async (item: DeletedItem) => {
     if (confirm(`Are you sure you want to permanently delete ${item.name}? This action cannot be undone.`)) {
       try {
-        // Special handling for procurement forms
-        if (item.resource.startsWith('procurement-forms-')) {
-          const formType = item.resource.replace('procurement-forms-', '');
-          await trashedApi.forceDeleteProcurementForm(formType, item.id);
-        } else {
-          await trashedApi.forceDelete(item.resource, item.id);
-        }
+        await api(`/recycle-bin/force-delete/${item.type}/${item.id}`, { method: "DELETE" });
         toast(`${item.name} permanently deleted`, "success");
-        await fetchDeletedItems();
+        await fetchDeletedItems(page);
       } catch (error) {
         toast(`Failed to permanently delete ${item.name}`, "error");
       }
     }
   };
 
-  const uniqueTypes = [...new Set(deletedItems.map(item => item.type))];
-
   return (
     <div className="space-y-6" dir="rtl">
-      <div className="flex justify-between items-center">
+      <div className="flex justify-between items-center flex-wrap gap-3">
         <h1 className="text-2xl font-bold text-slate-900 dark:text-slate-100">{lang === "en" ? "Recycle Bin" : lang === "ps" ? "سطل زباله" : "سطل زباله"}</h1>
-        <div className="flex gap-2">
-          <Button
-            size="sm"
-            onClick={fetchDeletedItems}
-            disabled={loading}
-          >
-            🔄 {lang === "en" ? "Refresh" : lang === "ps" ? "تازه کول" : "تازه کردن"}
-          </Button>
+        <div className="flex gap-2 flex-wrap">
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder={lang === "en" ? "Search..." : lang === "ps" ? "لټون..." : "جستجو..."}
+            className="px-3 py-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 text-sm"
+          />
           <select
             value={selectedType}
             onChange={(e) => setSelectedType(e.target.value)}
             className="px-4 py-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
           >
-            <option value="all">{lang === "en" ? "All Types" : lang === "ps" ? "ټول ډولونه" : "همه انواع"}</option>
-            {uniqueTypes.map(type => (
-              <option key={type} value={type}>{TYPE_LABELS[type]?.[lang] || type}</option>
+            {TYPE_OPTIONS.map(opt => (
+              <option key={opt.value} value={opt.value}>{opt[lang] || opt.en}</option>
             ))}
           </select>
+          <Button
+            size="sm"
+            onClick={() => fetchDeletedItems(page)}
+            disabled={loading}
+          >
+            🔄 {lang === "en" ? "Refresh" : lang === "ps" ? "تازه کول" : "تازه کردن"}
+          </Button>
         </div>
       </div>
 
@@ -182,7 +181,7 @@ export default function RecycleBin() {
         <Card className="p-12 text-center">
           <p className="text-slate-600 dark:text-slate-400">Loading...</p>
         </Card>
-      ) : filteredItems.length === 0 ? (
+      ) : items.length === 0 ? (
         <Card className="p-12 text-center">
           <div className="text-6xl mb-4">🗑️</div>
           <h2 className="text-xl font-bold text-slate-900 dark:text-slate-100 mb-2">{lang === "en" ? "Recycle bin is empty" : lang === "ps" ? "سطل زباله خالی دی" : "سطل زباله خالی است"}</h2>
@@ -190,7 +189,7 @@ export default function RecycleBin() {
         </Card>
       ) : (
         <div className="space-y-4">
-          {filteredItems.map((item) => (
+          {items.map((item) => (
             <Card key={`${item.type}-${item.id}`} className="p-4">
               <div className="flex items-center justify-between gap-4">
                 <div className="flex items-center gap-4 flex-1">
@@ -203,9 +202,7 @@ export default function RecycleBin() {
                       <h3 className="font-bold text-slate-900 dark:text-slate-100">{item.name}</h3>
                     </div>
                     <div className="text-sm text-slate-600 dark:text-slate-400">
-                      <span>{lang === "en" ? `Deleted on: ${new Date(item.deletedAt).toLocaleDateString()}` : lang === "ps" ? `حذف شو: ${new Date(item.deletedAt).toLocaleDateString()}` : `حذف شده در: ${new Date(item.deletedAt).toLocaleDateString()}`}</span>
-                      <span className="mx-2">•</span>
-                      <span>{lang === "en" ? `By: ${item.deletedBy}` : lang === "ps" ? `لخوا: ${item.deletedBy}` : `توسط: ${item.deletedBy}`}</span>
+                      <span>{lang === "en" ? `Deleted on: ${new Date(item.deleted_at).toLocaleDateString()}` : lang === "ps" ? `حذف شو: ${new Date(item.deleted_at).toLocaleDateString()}` : `حذف شده در: ${new Date(item.deleted_at).toLocaleDateString()}`}</span>
                     </div>
                   </div>
                 </div>
@@ -229,6 +226,53 @@ export default function RecycleBin() {
               </div>
             </Card>
           ))}
+        </div>
+      )}
+
+      {/* Pagination */}
+      {meta.totalPages > 1 && (
+        <div className="flex items-center justify-between mt-4 px-2">
+          <div className="text-sm text-slate-600 dark:text-slate-400">
+            {lang === "en"
+              ? `Page ${meta.page} of ${meta.totalPages} - Total ${meta.total}`
+              : lang === "ps"
+                ? `پاڼه ${meta.page} له ${meta.totalPages} - ټول ${meta.total}`
+                : `صفحه ${meta.page} از ${meta.totalPages} - مجموع ${meta.total}`}
+          </div>
+          <div className="flex items-center gap-2">
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => setPage(Math.max(1, page - 1))}
+              disabled={page === 1 || loading}
+            >
+              {lang === "en" ? "Previous" : lang === "ps" ? "مخکینی" : "قبلی"}
+            </Button>
+            {Array.from({ length: Math.min(meta.totalPages, 10) }, (_, i) => {
+              const p = meta.totalPages <= 10 ? i + 1 : Math.min(Math.max(page - 4, 1) + i, meta.totalPages);
+              return (
+                <button
+                  key={p}
+                  onClick={() => setPage(p)}
+                  className={`px-3 py-1 text-sm rounded transition-colors ${
+                    p === page
+                      ? "bg-brand-600 text-white"
+                      : "bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-300"
+                  }`}
+                >
+                  {p}
+                </button>
+              );
+            })}
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => setPage(Math.min(meta.totalPages, page + 1))}
+              disabled={page === meta.totalPages || loading}
+            >
+              {lang === "en" ? "Next" : "بعدی"}
+            </Button>
+          </div>
         </div>
       )}
     </div>

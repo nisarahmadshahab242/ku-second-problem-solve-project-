@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect, type FormEvent } from "react";
+import { useState, useEffect, type FormEvent } from "react";
 import { useI18n } from "../contexts/I18nContext";
 import { useToast } from "../contexts/ToastContext";
 import { Button, Card, Input, Field, Modal, Badge, ConfirmModal, EmptyState, Select, Textarea } from "../components/ui";
@@ -27,8 +27,11 @@ export default function Inventory() {
   const [error, setError] = useState<string | null>(null);
 
   const [q, setQ] = useState("");
+  const [debouncedQ, setDebouncedQ] = useState("");
   const [filterType, setFilterType] = useState<"all" | string>("all");
   const [filterStatus, setFilterStatus] = useState<"all" | "in_stock" | "low_stock" | "out_of_stock">("all");
+  const [meta, setMeta] = useState({ page: 1, pageSize: 9, total: 0, totalPages: 1 });
+  const [stats, setStats] = useState({ total: 0, samples: 0, lowStock: 0, outOfStock: 0 });
 
   const [viewing, setViewing] = useState<ApiInventoryItem | null>(null);
   const [editing, setEditing] = useState<ApiInventoryItem | null>(null);
@@ -36,13 +39,26 @@ export default function Inventory() {
   const [currentPage, setCurrentPage] = useState(1);
   const itemsPerPage = 9;
 
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedQ(q), 400);
+    return () => clearTimeout(t);
+  }, [q]);
+
   // Fetch inventory items
-  const fetchData = async () => {
+  const fetchData = async (page = currentPage) => {
     try {
       setLoading(true);
       setError(null);
-      const items = await inventoryItemsApi.list();
-      setInventoryItems(items);
+      const { data, meta: m } = await inventoryItemsApi.listPaged({
+        page,
+        pageSize: itemsPerPage,
+        q: debouncedQ || undefined,
+        item_type: filterType !== "all" ? filterType : undefined,
+        stock_status: filterStatus !== "all" ? filterStatus : undefined,
+      });
+      setInventoryItems(data);
+      setMeta(m);
+      setCurrentPage(m.page);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load inventory');
       console.error('Data fetch error:', err);
@@ -52,39 +68,18 @@ export default function Inventory() {
   };
 
   useEffect(() => {
-    fetchData();
-  }, []);
-
-  const filtered = useMemo(() => {
-    return inventoryItems.filter((item) => {
-      if (filterType !== "all" && item.item_type !== filterType) return false;
-      if (filterStatus !== "all") {
-        const status = getItemStatus(item);
-        if (status !== filterStatus) return false;
-      }
-      if (q) {
-        const s = q.toLowerCase();
-        if (!item.name.toLowerCase().includes(s) && !item.code.toLowerCase().includes(s) && !item.category.toLowerCase().includes(s))
-          return false;
-      }
-      return true;
-    });
-  }, [inventoryItems, q, filterType, filterStatus]);
-
-  const totalPages = Math.ceil(filtered.length / itemsPerPage);
-  const paginatedData = filtered.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage);
+    fetchData(1);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [debouncedQ, filterType, filterStatus]);
 
   useEffect(() => {
-    setCurrentPage(1);
-  }, [q, filterType, filterStatus]);
+    inventoryItemsApi.statistics()
+      .then((s) => setStats({ total: s.total, samples: s.samples, lowStock: s.low_stock, outOfStock: s.out_of_stock }))
+      .catch(() => {});
+  }, []);
 
-  const stats = useMemo(() => {
-    const total = inventoryItems.length;
-    const samples = inventoryItems.filter((i) => i.item_type === "sample").length;
-    const lowStock = inventoryItems.filter((i) => getItemStatus(i) === "low_stock").length;
-    const outOfStock = inventoryItems.filter((i) => getItemStatus(i) === "out_of_stock").length;
-    return { total, samples, lowStock, outOfStock };
-  }, [inventoryItems]);
+  const paginatedData = inventoryItems;
+  const totalPages = meta.totalPages || 1;
 
   function getItemStatus(item: ApiInventoryItem): "in_stock" | "low_stock" | "out_of_stock" {
     if (item.min_stock === 0) return "in_stock";
@@ -216,26 +211,29 @@ export default function Inventory() {
                 <Button
                   size="sm"
                   variant="secondary"
-                  onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
+                  onClick={() => fetchData(Math.max(1, currentPage - 1))}
                   disabled={currentPage === 1}
                 >
                   {lang === "en" ? "Previous" : lang === "ps" ? "مخکینی" : "قبلی"}
                 </Button>
-                {Array.from({ length: totalPages }, (_, i) => i + 1).map(page => (
-                  <Button
-                    key={page}
-                    size="sm"
-                    variant={currentPage === page ? "primary" : "ghost"}
-                    onClick={() => setCurrentPage(page)}
-                    className="min-w-[32px]"
-                  >
-                    {page}
-                  </Button>
-                ))}
+                {Array.from({ length: Math.min(totalPages, 7) }, (_, i) => {
+                  const page = totalPages <= 7 ? i + 1 : currentPage <= 4 ? i + 1 : currentPage >= totalPages - 3 ? totalPages - 6 + i : currentPage - 3 + i;
+                  return (
+                    <Button
+                      key={page}
+                      size="sm"
+                      variant={currentPage === page ? "primary" : "ghost"}
+                      onClick={() => fetchData(page)}
+                      className="min-w-[32px]"
+                    >
+                      {page}
+                    </Button>
+                  );
+                })}
                 <Button
                   size="sm"
                   variant="secondary"
-                  onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
+                  onClick={() => fetchData(Math.min(totalPages, currentPage + 1))}
                   disabled={currentPage === totalPages}
                 >
                   {lang === "en" ? "Next" : lang === "ps" ? "راتلونکی" : "بعدی"}

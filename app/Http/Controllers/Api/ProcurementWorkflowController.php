@@ -7,11 +7,6 @@ use App\Models\RfqFormNew;
 use App\Models\RfqItemNew;
 use App\Models\RfqBidder;
 use App\Models\RfqBidderPrice;
-use App\Models\ComparisonSheet;
-use App\Models\ComparisonItem;
-use App\Models\ComparisonBidder;
-use App\Models\ComparisonBidderPrice;
-use App\Models\ComparisonCommitteeMember;
 use App\Models\CashPurchaseOrder;
 use App\Models\CashPoItem;
 use App\Models\PurchaseOrder;
@@ -19,6 +14,7 @@ use App\Models\PurchaseOrderItem;
 use App\Models\PurchaseOrderApproval;
 use App\Models\ApprovalStep;
 use App\Models\ProcurementAuditLog;
+use App\Support\TableQuery;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Auth;
@@ -27,10 +23,25 @@ class ProcurementWorkflowController extends Controller
 {
     // ==================== RFQ Form Endpoints ====================
     
-    public function rfqIndex()
+    public function rfqIndex(Request $request)
     {
-        $rfqForms = RfqFormNew::with(['items.unit', 'bidders', 'department', 'issuingOfficer', 'createdBy'])->get();
-        return response()->json(['data' => $rfqForms]);
+        $query = RfqFormNew::with(['items.unit', 'bidders', 'department', 'issuingOfficer', 'createdBy']);
+
+        if ($term = trim((string) $request->input('q', ''))) {
+            $query->where(function ($w) use ($term) {
+                $w->where('number', 'like', "%{$term}%")
+                  ->orWhere('to_company', 'like', "%{$term}%")
+                  ->orWhere('requesting_department', 'like', "%{$term}%")
+                  ->orWhere('submission_office', 'like', "%{$term}%");
+            });
+        }
+        if ($request->filled('status')) {
+            $query->where('status', $request->input('status'));
+        }
+        TableQuery::applySort($query, $request, ['id', 'number', 'issue_date', 'deadline', 'status', 'total_amount', 'created_at']);
+
+        $page = $query->paginate(TableQuery::pageSize($request));
+        return response()->json(['data' => $page->items(), 'meta' => TableQuery::meta($page)]);
     }
 
     public function rfqStore(Request $request)
@@ -162,242 +173,26 @@ class ProcurementWorkflowController extends Controller
         return response()->json(['data' => $rfqForm]);
     }
 
-    // ==================== Comparison Sheet Endpoints ====================
-    
-    public function comparisonIndex(Request $request)
-    {
-        $page = $request->input('page', 1);
-        $perPage = 7;
-
-        $sheets = ComparisonSheet::with(['items.unit', 'bidders', 'committeeMembers', 'requestingDepartment', 'certifier', 'approver1', 'approver2', 'createdBy'])
-            ->orderBy('created_at', 'desc')
-            ->paginate($perPage, ['*'], 'page', $page);
-
-        return response()->json([
-            'data' => $sheets->items(),
-            'pagination' => [
-                'current_page' => $sheets->currentPage(),
-                'last_page' => $sheets->lastPage(),
-                'total' => $sheets->total(),
-                'per_page' => $sheets->perPage(),
-            ]
-        ]);
-    }
-
-    public function comparisonStore(Request $request)
-    {
-        $validated = $request->validate([
-            'rfq_document_number' => 'nullable|string',
-            'rfq_date' => 'nullable|date',
-            'implementing_agency' => 'nullable|string',
-            'requesting_department_id' => 'nullable|exists:departments,id',
-            'funding_source' => 'nullable|string',
-            'funder' => 'nullable|string',
-            'budget_code_id' => 'nullable|exists:budget_codes,id',
-            'estimated_price' => 'nullable|numeric',
-            'requisition_id' => 'nullable|exists:requisitions,id',
-            'items' => 'array',
-            'items.*.item_name' => 'required|string',
-            'items.*.technical_description' => 'nullable|string',
-            'items.*.unit_id' => 'nullable|exists:units_of_measure,id',
-            'items.*.quantity' => 'required|numeric',
-            'bidders' => 'array',
-            'bidders.*.name' => 'required|string',
-            'bidders.*.address' => 'nullable|string',
-            'bidders.*.is_winner' => 'nullable|boolean',
-            'bidder_prices' => 'nullable|array',
-            'committee_members' => 'nullable|array',
-            'committee_members.*.member_name' => 'required|string',
-        ]);
-
-        return DB::transaction(function () use ($validated, $request) {
-            $sheet = ComparisonSheet::create([
-                'rfq_document_number' => $validated['rfq_document_number'] ?? null,
-                'rfq_date' => $validated['rfq_date'] ?? null,
-                'implementing_agency' => $validated['implementing_agency'] ?? null,
-                'requesting_department_id' => $validated['requesting_department_id'] ?? null,
-                'funding_source' => $validated['funding_source'] ?? null,
-                'funder' => $validated['funder'] ?? null,
-                'budget_code_id' => $validated['budget_code_id'] ?? null,
-                'estimated_price' => $validated['estimated_price'] ?? 0,
-                'requisition_id' => $validated['requisition_id'] ?? null,
-                'status' => 'draft',
-                'created_by' => Auth::id(),
-            ]);
-
-            $itemMap = [];
-            if (isset($validated['items'])) {
-                foreach ($validated['items'] as $index => $item) {
-                    $comparisonItem = ComparisonItem::create([
-                        'comparison_sheet_id' => $sheet->id,
-                        'line_no' => $index + 1,
-                        'item_name' => $item['item_name'],
-                        'technical_description' => $item['technical_description'] ?? null,
-                        'unit_id' => $item['unit_id'] ?? null,
-                        'quantity' => $item['quantity'],
-                    ]);
-                    $itemMap[$index] = $comparisonItem->id;
-                }
-            }
-
-            $bidderMap = [];
-            if (isset($validated['bidders'])) {
-                foreach ($validated['bidders'] as $index => $bidder) {
-                    $bidderModel = ComparisonBidder::create([
-                        'comparison_sheet_id' => $sheet->id,
-                        'name' => $bidder['name'],
-                        'address' => $bidder['address'] ?? null,
-                        'is_winner' => $bidder['is_winner'] ?? false,
-                    ]);
-                    $bidderMap[$index] = $bidderModel->id;
-                }
-            }
-
-            if (isset($validated['bidder_prices']) && !empty($itemMap) && !empty($bidderMap)) {
-                foreach ($validated['bidder_prices'] as $bidderIndex => $itemPrices) {
-                    if (isset($bidderMap[$bidderIndex])) {
-                        $bidderId = $bidderMap[$bidderIndex];
-                        foreach ($itemPrices as $itemIndex => $priceData) {
-                            if (isset($itemMap[$itemIndex])) {
-                                $itemId = $itemMap[$itemIndex];
-                                ComparisonBidderPrice::create([
-                                    'comparison_bidder_id' => $bidderId,
-                                    'comparison_item_id' => $itemId,
-                                    'unit_price' => $priceData['unit_price'] ?? 0,
-                                    'line_total' => $priceData['line_total'] ?? 0,
-                                ]);
-                            }
-                        }
-                    }
-                }
-            }
-
-            if (isset($validated['committee_members'])) {
-                foreach ($validated['committee_members'] as $member) {
-                    ComparisonCommitteeMember::create([
-                        'comparison_sheet_id' => $sheet->id,
-                        'member_name' => $member['member_name'],
-                        'position' => $member['position'] ?? null,
-                    ]);
-                }
-            }
-
-            $this->logAudit('comparison', $sheet->id, 'created', null, $sheet->toArray());
-
-            return response()->json(['data' => $sheet->load(['items', 'bidders.prices', 'committeeMembers'])], 201);
-        });
-    }
-
-    public function comparisonShow($id)
-    {
-        $sheet = ComparisonSheet::with(['items.unit', 'bidders.prices', 'committeeMembers', 'requestingDepartment', 'certifier', 'approver1', 'approver2', 'createdBy'])->findOrFail($id);
-        return response()->json(['data' => $sheet]);
-    }
-
-    public function comparisonUpdate(Request $request, $id)
-    {
-        $sheet = ComparisonSheet::findOrFail($id);
-
-        $validated = $request->validate([
-            'rfq_document_number' => 'sometimes|string',
-            'rfq_date' => 'sometimes|date',
-            'implementing_agency' => 'sometimes|string',
-            'requesting_department_id' => 'sometimes|exists:departments,id',
-            'funding_source' => 'sometimes|string',
-            'funder' => 'sometimes|string',
-            'budget_code_id' => 'sometimes|exists:budget_codes,id',
-            'estimated_price' => 'sometimes|numeric',
-            'award_recommendation' => 'sometimes|string',
-            'certifier_id' => 'sometimes|exists:users,id',
-            'approver1_id' => 'sometimes|exists:users,id',
-            'approver2_id' => 'sometimes|exists:users,id',
-            'status' => 'sometimes|in:draft,submitted,under_review,approved,rejected',
-            'items' => 'sometimes|array',
-            'items.*.item_name' => 'required|string',
-            'items.*.technical_description' => 'nullable|string',
-            'items.*.unit_id' => 'nullable|exists:units_of_measure,id',
-            'items.*.quantity' => 'required|numeric',
-            'bidders' => 'sometimes|array',
-            'bidders.*.name' => 'required|string',
-            'bidders.*.address' => 'nullable|string',
-            'bidders.*.is_winner' => 'nullable|boolean',
-            'bidder_prices' => 'nullable|array',
-        ]);
-
-        return DB::transaction(function () use ($sheet, $validated, $request) {
-            $oldValues = $sheet->toArray();
-            $sheet->update($validated);
-
-            $itemMap = [];
-            if (isset($validated['items'])) {
-                $sheet->items()->delete();
-                foreach ($validated['items'] as $index => $item) {
-                    $comparisonItem = ComparisonItem::create([
-                        'comparison_sheet_id' => $sheet->id,
-                        'line_no' => $index + 1,
-                        'item_name' => $item['item_name'],
-                        'technical_description' => $item['technical_description'] ?? null,
-                        'unit_id' => $item['unit_id'] ?? null,
-                        'quantity' => $item['quantity'],
-                    ]);
-                    $itemMap[$index] = $comparisonItem->id;
-                }
-            }
-
-            $bidderMap = [];
-            if (isset($validated['bidders'])) {
-                $sheet->bidders()->delete();
-                foreach ($validated['bidders'] as $index => $bidder) {
-                    $bidderModel = ComparisonBidder::create([
-                        'comparison_sheet_id' => $sheet->id,
-                        'name' => $bidder['name'],
-                        'address' => $bidder['address'] ?? null,
-                        'is_winner' => $bidder['is_winner'] ?? false,
-                    ]);
-                    $bidderMap[$index] = $bidderModel->id;
-                }
-            }
-
-            if (isset($validated['bidder_prices']) && !empty($itemMap) && !empty($bidderMap)) {
-                ComparisonBidderPrice::whereIn('comparison_bidder_id', $sheet->bidders->pluck('id'))->delete();
-                foreach ($validated['bidder_prices'] as $bidderIndex => $itemPrices) {
-                    if (isset($bidderMap[$bidderIndex])) {
-                        $bidderId = $bidderMap[$bidderIndex];
-                        foreach ($itemPrices as $itemIndex => $priceData) {
-                            if (isset($itemMap[$itemIndex])) {
-                                $itemId = $itemMap[$itemIndex];
-                                ComparisonBidderPrice::create([
-                                    'comparison_bidder_id' => $bidderId,
-                                    'comparison_item_id' => $itemId,
-                                    'unit_price' => $priceData['unit_price'] ?? 0,
-                                    'line_total' => $priceData['line_total'] ?? 0,
-                                ]);
-                            }
-                        }
-                    }
-                }
-            }
-
-            $this->logAudit('comparison', $sheet->id, 'updated', $oldValues, $sheet->toArray());
-
-            return response()->json(['data' => $sheet->load(['items', 'bidders.prices', 'committeeMembers'])]);
-        });
-    }
-
-    public function comparisonDestroy($id)
-    {
-        $sheet = ComparisonSheet::findOrFail($id);
-        $sheet->delete();
-        $this->logAudit('comparison', $id, 'deleted', $sheet->toArray(), null);
-        return response()->noContent();
-    }
-
     // ==================== Cash Purchase Order (م-2) Endpoints ====================
     
-    public function cashPoIndex()
+    public function cashPoIndex(Request $request)
     {
-        $orders = CashPurchaseOrder::with(['items.unit', 'requestedByDepartment', 'requestedByPerson', 'approvingOfficer', 'accountingDepartment', 'certifier', 'controlDept', 'finalControl', 'createdBy'])->get();
-        return response()->json(['data' => $orders]);
+        $query = CashPurchaseOrder::with(['items.unit', 'requestedByDepartment', 'requestedByPerson', 'approvingOfficer', 'accountingDepartment', 'certifier', 'controlDept', 'finalControl', 'createdBy']);
+
+        if ($term = trim((string) $request->input('q', ''))) {
+            $query->where(function ($w) use ($term) {
+                $w->where('serial_number', 'like', "%{$term}%")
+                  ->orWhere('private_number', 'like', "%{$term}%")
+                  ->orWhere('allocation_number', 'like', "%{$term}%");
+            });
+        }
+        if ($request->filled('status')) {
+            $query->where('status', $request->input('status'));
+        }
+        TableQuery::applySort($query, $request, ['id', 'serial_number', 'issue_date', 'committed_amount', 'total_amount_words', 'status', 'created_at']);
+
+        $page = $query->paginate(TableQuery::pageSize($request));
+        return response()->json(['data' => $page->items(), 'meta' => TableQuery::meta($page)]);
     }
 
     public function cashPoStore(Request $request)
@@ -508,10 +303,27 @@ class ProcurementWorkflowController extends Controller
 
     // ==================== Purchase Order (م-3) Endpoints ====================
     
-    public function purchaseOrderIndex()
+    public function purchaseOrderIndex(Request $request)
     {
-        $orders = PurchaseOrder::with(['items.unit', 'budgetCode', 'financialController', 'approvals', 'createdBy'])->get();
-        return response()->json(['data' => $orders]);
+        $query = PurchaseOrder::with(['items.unit', 'budgetCode', 'financialController', 'approvals', 'createdBy']);
+
+        if ($term = trim((string) $request->input('q', ''))) {
+            $query->where(function ($w) use ($term) {
+                $w->where('po_number', 'like', "%{$term}%")
+                  ->orWhere('contractor_id_number', 'like', "%{$term}%")
+                  ->orWhere('delivery_location', 'like', "%{$term}%");
+            });
+        }
+        if ($request->filled('status')) {
+            $query->where('status', $request->input('status'));
+        }
+        if ($request->filled('contract_type')) {
+            $query->where('contract_type', $request->input('contract_type'));
+        }
+        TableQuery::applySort($query, $request, ['id', 'po_number', 'issue_date', 'delivery_date', 'grand_total', 'status', 'created_at']);
+
+        $page = $query->paginate(TableQuery::pageSize($request));
+        return response()->json(['data' => $page->items(), 'meta' => TableQuery::meta($page)]);
     }
 
     public function purchaseOrderStore(Request $request)
@@ -653,20 +465,21 @@ class ProcurementWorkflowController extends Controller
 
     // ==================== All Saved Forms Endpoint ====================
     
-    public function allSavedForms()
+    public function allSavedForms(Request $request)
     {
         $forms = collect();
-        
+
         // RFQ Forms
-        $rfqForms = RfqFormNew::with(['items', 'createdBy'])
+        $rfqForms = RfqFormNew::with('createdBy')
             ->get()
             ->map(function ($form) {
                 return [
                     'id' => $form->id,
+                    'source' => 'standard',
                     'type' => 'rfq',
                     'type_label' => 'RFQ - Request for Quotation',
-                    'number' => $form->rfq_number,
-                    'title' => $form->rfq_number,
+                    'number' => $form->number ?? $form->rfq_number,
+                    'title' => $form->number ?? $form->rfq_number,
                     'date' => $form->issue_date,
                     'status' => $form->status,
                     'created_by' => $form->createdBy->name ?? 'Unknown',
@@ -674,13 +487,14 @@ class ProcurementWorkflowController extends Controller
                 ];
             });
         $forms = $forms->concat($rfqForms);
-        
+
         // Cash Purchase Orders (م-2)
-        $cashPos = CashPurchaseOrder::with(['createdBy'])
+        $cashPos = CashPurchaseOrder::with('createdBy')
             ->get()
             ->map(function ($form) {
                 return [
                     'id' => $form->id,
+                    'source' => 'standard',
                     'type' => 'cash_po',
                     'type_label' => 'م-2 - Cash Purchase Order',
                     'number' => $form->serial_number,
@@ -692,11 +506,86 @@ class ProcurementWorkflowController extends Controller
                 ];
             });
         $forms = $forms->concat($cashPos);
-        
-        // Sort by created_at descending
+
+        // Purchase Orders (م-3)
+        $purchaseOrders = PurchaseOrder::with('createdBy')
+            ->get()
+            ->map(function ($form) {
+                return [
+                    'id' => $form->id,
+                    'source' => 'standard',
+                    'type' => 'purchase_order',
+                    'type_label' => 'م-3 - Purchase Order',
+                    'number' => $form->po_number,
+                    'title' => $form->po_number,
+                    'date' => $form->issue_date,
+                    'status' => $form->status,
+                    'created_by' => $form->createdBy->name ?? 'Unknown',
+                    'created_at' => $form->created_at,
+                ];
+            });
+        $forms = $forms->concat($purchaseOrders);
+
+        // Custom saved forms
+        $customForms = DB::table('custom_saved_forms')
+            ->get()
+            ->map(function ($form) {
+                return [
+                    'id' => $form->id,
+                    'source' => 'custom',
+                    'type' => 'custom',
+                    'form_type' => $form->form_type,
+                    'type_label' => $form->title,
+                    'number' => 'Custom',
+                    'title' => $form->title,
+                    'date' => $form->created_at,
+                    'status' => $form->status,
+                    'created_by' => 'Unknown',
+                    'created_at' => $form->created_at,
+                ];
+            });
+        $forms = $forms->concat($customForms);
+
+        // Server-side filters
+        if ($type = trim((string) $request->input('type', ''))) {
+            $forms = $forms->filter(function ($form) use ($type) {
+                return $form['type'] === $type
+                    || ($form['type'] === 'custom' && ($form['form_type'] ?? null) === $type);
+            })->values();
+        }
+
+        if ($request->filled('status')) {
+            $forms = $forms->where('status', $request->input('status'))->values();
+        }
+
+        if ($term = trim((string) $request->input('q', ''))) {
+            $needle = mb_strtolower($term);
+            $forms = $forms->filter(function ($form) use ($needle) {
+                $haystack = mb_strtolower(implode(' ', array_filter([
+                    $form['number'] ?? '',
+                    $form['title'] ?? '',
+                    $form['type_label'] ?? '',
+                    $form['created_by'] ?? '',
+                ])));
+                return str_contains($haystack, $needle);
+            })->values();
+        }
+
+        // Sort by created_at descending and paginate
         $forms = $forms->sortByDesc('created_at')->values();
-        
-        return response()->json(['data' => $forms]);
+        $size = TableQuery::pageSize($request);
+        $pageNumber = max(1, (int) $request->input('page', 1));
+        $paged = $forms->forPage($pageNumber, $size)->values();
+
+        return response()->json([
+            'data' => $paged,
+            'meta' => [
+                'page' => $pageNumber,
+                'pageSize' => $size,
+                'total' => $forms->count(),
+                'totalPages' => $size > 0 ? (int) ceil($forms->count() / $size) : 1,
+            ],
+        ]);
     }
 
     // ==================== Custom Form Save Endpoint ====================
@@ -733,13 +622,19 @@ class ProcurementWorkflowController extends Controller
         }
     }
 
-    public function customFormsIndex()
+    public function customFormsIndex(Request $request)
     {
-        $customForms = DB::table('custom_saved_forms')
-            ->orderBy('created_at', 'desc')
-            ->get();
-        
-        return response()->json(['data' => $customForms]);
+        $query = DB::table('custom_saved_forms')->orderBy('created_at', 'desc');
+
+        if ($term = trim((string) $request->input('q', ''))) {
+            $query->where(function ($w) use ($term) {
+                $w->where('title', 'like', "%{$term}%")
+                  ->orWhere('form_type', 'like', "%{$term}%");
+            });
+        }
+
+        $page = $query->paginate(TableQuery::pageSize($request));
+        return response()->json(['data' => $page->items(), 'meta' => TableQuery::meta($page)]);
     }
 
     public function customFormShow($id)

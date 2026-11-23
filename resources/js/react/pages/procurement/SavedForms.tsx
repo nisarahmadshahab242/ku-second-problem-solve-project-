@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { useToast } from "../../contexts/ToastContext";
 import { useI18n } from "../../contexts/I18nContext";
 import { Button, Card, Badge, EmptyState, Modal } from "../../components/ui";
@@ -8,25 +8,27 @@ const TOKEN_KEY = "pms_access_token";
 
 const api = async (path: string, init: RequestInit = {}): Promise<any> => {
   const token = sessionStorage.getItem(TOKEN_KEY);
-  const headers: Record<string, string> = { 
+  const headers: Record<string, string> = {
     Accept: "application/json",
-    ...(init.headers as Record<string, string> || {}) 
+    ...(init.headers as Record<string, string> || {})
   };
   if (token) headers.Authorization = `Bearer ${token}`;
   if (init.body && !(init.body instanceof FormData)) headers["Content-Type"] = "application/json";
-  
+
   const res = await fetch(`${API_URL}${path}`, { ...init, headers });
   if (res.status === 204) return null;
   const body = await res.json().catch(() => ({}));
   if (!res.ok) {
     throw new Error(body?.error?.message || `API request failed: ${res.status}`);
   }
-  return body.data;
+  return body;
 };
 
 type SavedForm = {
   id: number;
+  source: string;
   type: string;
+  form_type?: string;
   type_label: string;
   number: string;
   title: string;
@@ -36,12 +38,27 @@ type SavedForm = {
   created_at: string;
 };
 
+type TableMeta = {
+  page: number;
+  pageSize: number;
+  total: number;
+  totalPages: number;
+};
+
 const TYPE_ICONS: Record<string, string> = {
   rfq: "📋",
-  comparison: "📊",
   cash_po: "💰",
   purchase_order: "📑",
+  custom: "🧩",
 };
+
+const TYPE_OPTIONS = [
+  { value: "all", en: "All Types", fa: "همه انواع", ps: "ټول ډولونه" },
+  { value: "rfq", en: "RFQ", fa: "RFQ", ps: "RFQ" },
+  { value: "cash_po", en: "م-2 Cash PO", fa: "م-2 امر خریداری", ps: "م-2 امر خریداری" },
+  { value: "purchase_order", en: "م-3 Purchase Order", fa: "م-3 امر خریداری", ps: "م-3 امر خریداری" },
+  { value: "custom", en: "Custom Forms", fa: "فرم‌های سفارشی", ps: "دودیز فورمونه" },
+];
 
 const STATUS_COLORS: Record<string, string> = {
   draft: "bg-slate-100 text-slate-700",
@@ -65,80 +82,62 @@ const STATUS_LABELS: Record<string, { fa: string; ps: string; en: string }> = {
   closed: { fa: "بسته شده", ps: "بسته شده", en: "Closed" },
 };
 
+const STATUS_OPTIONS = Object.keys(STATUS_LABELS);
+
 export default function SavedForms() {
   const { toast } = useToast();
   const { lang } = useI18n();
   const [forms, setForms] = useState<SavedForm[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [meta, setMeta] = useState<TableMeta>({ page: 1, pageSize: 10, total: 0, totalPages: 1 });
+  const [page, setPage] = useState(1);
+  const [search, setSearch] = useState("");
   const [filterType, setFilterType] = useState<string>("all");
   const [filterStatus, setFilterStatus] = useState<string>("all");
+  const [loading, setLoading] = useState(true);
   const [selectedForm, setSelectedForm] = useState<any>(null);
   const [showModal, setShowModal] = useState(false);
 
-  const fetchForms = async () => {
+  const fetchForms = useCallback(async (targetPage = page) => {
     try {
       setLoading(true);
-      const data = await api('/procurement-workflow/all-saved-forms');
-      
-      // Also fetch custom saved forms
-      const customForms = await api('/procurement-workflow/custom-forms');
-      
-      const allForms = Array.isArray(data) ? data : [];
-      const customFormsArray = Array.isArray(customForms) ? customForms : [];
-      
-      // Filter out comparison and purchase_order forms from standard forms
-      const filteredStandardForms = allForms.filter((form: any) => 
-        form.type !== 'comparison' && 
-        form.type !== 'purchase_order'
-      );
-      
-      // Combine both types of forms
-      const combinedForms = [
-        ...filteredStandardForms,
-        ...customFormsArray.map((form: any) => ({
-          id: form.id,
-          type: form.form_type,
-          type_label: form.title,
-          number: 'Custom',
-          title: form.title,
-          date: form.created_at,
-          status: form.status,
-          created_by: 'Unknown',
-          created_at: form.created_at,
-        }))
-      ];
-      
-      setForms(combinedForms);
+      const params = new URLSearchParams({
+        page: String(targetPage),
+        pageSize: "10",
+      });
+      if (search.trim()) params.set("q", search.trim());
+      if (filterType !== "all") params.set("type", filterType);
+      if (filterStatus !== "all") params.set("status", filterStatus);
+
+      const body = await api(`/procurement-workflow/all-saved-forms?${params.toString()}`);
+      const data = Array.isArray(body?.data) ? body.data : [];
+      setForms(data);
+      if (body?.meta) setMeta(body.meta);
     } catch (error) {
       toast('Failed to load saved forms', 'error');
       console.error(error);
     } finally {
       setLoading(false);
     }
-  };
+  }, [page, search, filterType, filterStatus, toast]);
 
   useEffect(() => {
-    fetchForms();
-  }, []);
+    fetchForms(1);
+    setPage(1);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [search, filterType, filterStatus]);
 
-  const filteredForms = forms.filter(form => {
-    if (filterType !== 'all' && form.type !== filterType) return false;
-    if (filterStatus !== 'all' && form.status !== filterStatus) return false;
-    return true;
-  });
-
-  const uniqueTypes = [...new Set(forms.map(f => f.type))];
-  const uniqueStatuses = [...new Set(forms.map(f => f.status))];
+  useEffect(() => {
+    fetchForms(page);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [page]);
 
   const handleViewForm = async (form: SavedForm) => {
     try {
-      // If it's a custom form, fetch its details
-      if (form.type === 'agricultural_water_inquiry' || form.type.startsWith('custom_')) {
+      if (form.source === "custom" || form.type === "custom" || (form.form_type && form.type !== "custom")) {
         const formData = await api(`/procurement-workflow/custom-forms/${form.id}`);
-        setSelectedForm(formData);
+        setSelectedForm(formData?.data ?? formData);
         setShowModal(true);
       } else {
-        // For standard forms, navigate to the appropriate form view
         toast(`Viewing ${form.type_label}`, 'info');
       }
     } catch (error) {
@@ -155,18 +154,24 @@ export default function SavedForms() {
             {lang === "en" ? "Saved Procurement Forms" : lang === "ps" ? "ذخیره شوی فورم‌های تدارکاتی" : "فرم‌های تدارکاتی ذخیره شده"}
           </h2>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            {lang === "en" ? "All saved RFQ, Comparison, and Purchase Order forms" : lang === "ps" ? "ټول ذخیره شوی فورم‌های RFQ، مقایسه، امر خریداری" : "همه فرم‌های ذخیره شده RFQ، مقایسه، امر خریداری"}
+            {lang === "en" ? `${meta.total} saved forms` : lang === "ps" ? `${meta.total} ذخیره شوی فورمونه` : `${meta.total} فرم ذخیره شده`}
           </p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex gap-2 flex-wrap">
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder={lang === "en" ? "Search..." : lang === "ps" ? "لټون..." : "جستجو..."}
+            className="px-3 py-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 text-sm"
+          />
           <select
             value={filterType}
             onChange={(e) => setFilterType(e.target.value)}
             className="px-3 py-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 text-sm"
           >
-            <option value="all">{lang === "en" ? "All Types" : lang === "ps" ? "ټول ډولونه" : "همه انواع"}</option>
-            {uniqueTypes.map(type => (
-              <option key={type} value={type}>{type}</option>
+            {TYPE_OPTIONS.map(opt => (
+              <option key={opt.value} value={opt.value}>{opt[lang] || opt.en}</option>
             ))}
           </select>
           <select
@@ -175,13 +180,13 @@ export default function SavedForms() {
             className="px-3 py-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 text-sm"
           >
             <option value="all">{lang === "en" ? "All Status" : lang === "ps" ? "ټول حالتونه" : "همه وضعیت‌ها"}</option>
-            {uniqueStatuses.map(status => (
+            {STATUS_OPTIONS.map(status => (
               <option key={status} value={status}>{STATUS_LABELS[status]?.[lang] || status}</option>
             ))}
           </select>
           <Button
             size="sm"
-            onClick={fetchForms}
+            onClick={() => fetchForms(page)}
             disabled={loading}
           >
             🔄 {lang === "en" ? "Refresh" : lang === "ps" ? "تازه کول" : "تازه کردن"}
@@ -194,20 +199,20 @@ export default function SavedForms() {
           <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-brand-600 mx-auto mb-4"></div>
           <p className="text-slate-600 dark:text-slate-400">{lang === "en" ? "Loading..." : lang === "ps" ? "در حال بارگذاری..." : "در حال بارگذاری..."}</p>
         </Card>
-      ) : filteredForms.length === 0 ? (
+      ) : forms.length === 0 ? (
         <Card className="p-12 text-center">
-          <EmptyState 
-            icon="📄" 
-            title={lang === "en" ? "No saved forms" : lang === "ps" ? "هیڅ ذخیره شوی فورم نشته" : "هیچ فرم ذخیره شده‌ای وجود ندارد"} 
+          <EmptyState
+            icon="📄"
+            title={lang === "en" ? "No saved forms" : lang === "ps" ? "هیڅ ذخیره شوی فورم نشته" : "هیچ فرم ذخیره شده‌ای وجود ندارد"}
           />
         </Card>
       ) : (
         <div className="grid gap-4">
-          {filteredForms.map((form) => (
-            <Card key={`${form.type}-${form.id}`} className="p-4 hover:shadow-md transition-shadow">
+          {forms.map((form) => (
+            <Card key={`${form.source}-${form.type}-${form.id}`} className="p-4 hover:shadow-md transition-shadow">
               <div className="flex items-center justify-between gap-4">
                 <div className="flex items-center gap-4 flex-1">
-                  <div className="text-3xl">{TYPE_ICONS[form.type] || "📄"}</div>
+                  <div className="text-3xl">{TYPE_ICONS[form.type] || TYPE_ICONS.custom}</div>
                   <div className="flex-1">
                     <div className="flex items-center gap-2 mb-1 flex-wrap">
                       <span className="px-2 py-0.5 text-xs font-medium bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-400 rounded">
@@ -240,6 +245,53 @@ export default function SavedForms() {
         </div>
       )}
 
+      {/* Pagination */}
+      {meta.totalPages > 1 && (
+        <div className="flex items-center justify-between mt-4 px-2">
+          <div className="text-sm text-slate-600 dark:text-slate-400">
+            {lang === "en"
+              ? `Page ${meta.page} of ${meta.totalPages} - Total ${meta.total}`
+              : lang === "ps"
+                ? `پاڼه ${meta.page} له ${meta.totalPages} - ټول ${meta.total}`
+                : `صفحه ${meta.page} از ${meta.totalPages} - مجموع ${meta.total}`}
+          </div>
+          <div className="flex items-center gap-2">
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => setPage(Math.max(1, page - 1))}
+              disabled={page === 1 || loading}
+            >
+              {lang === "en" ? "Previous" : lang === "ps" ? "مخکینی" : "قبلی"}
+            </Button>
+            {Array.from({ length: Math.min(meta.totalPages, 10) }, (_, i) => {
+              const p = meta.totalPages <= 10 ? i + 1 : Math.min(Math.max(page - 4, 1) + i, meta.totalPages);
+              return (
+                <button
+                  key={p}
+                  onClick={() => setPage(p)}
+                  className={`px-3 py-1 text-sm rounded transition-colors ${
+                    p === page
+                      ? "bg-brand-600 text-white"
+                      : "bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-300"
+                  }`}
+                >
+                  {p}
+                </button>
+              );
+            })}
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => setPage(Math.min(meta.totalPages, page + 1))}
+              disabled={page === meta.totalPages || loading}
+            >
+              {lang === "en" ? "Next" : lang === "ps" ? "بل afterward" : "بعدی"}
+            </Button>
+          </div>
+        </div>
+      )}
+
       {/* Modal to view saved form details */}
       {showModal && selectedForm && (
         <Modal
@@ -265,7 +317,7 @@ export default function SavedForms() {
             <div className="bg-slate-50 dark:bg-slate-800 p-4 rounded-lg">
               <h3 className="font-semibold mb-2">{lang === "en" ? "Form Data" : lang === "ps" ? "دیتا فورم" : "داده‌های فرم"}</h3>
               <pre className="text-xs text-slate-600 dark:text-slate-400 overflow-auto max-h-96">
-                {JSON.stringify(JSON.parse(selectedForm.form_data), null, 2)}
+                {JSON.stringify(typeof selectedForm.form_data === "string" ? JSON.parse(selectedForm.form_data) : selectedForm.form_data, null, 2)}
               </pre>
             </div>
           </div>

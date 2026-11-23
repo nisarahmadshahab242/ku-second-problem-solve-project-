@@ -1,5 +1,7 @@
 // Contracts API using the existing api function from AppContext
 
+import { apiPaged, type PagedResult, type TableParams } from "./http";
+
 const API_URL = "/api/v1";
 const TOKEN_KEY = "pms_access_token";
 
@@ -61,6 +63,10 @@ export const contractsApi = {
     const url = `/contracts${searchParams.toString() ? `?${searchParams.toString()}` : ''}`;
     const response = await api(url);
     return Array.isArray(response) ? response : response?.data || [];
+  },
+
+  listPaged: async (params?: TableParams): Promise<PagedResult<Contract>> => {
+    return apiPaged<Contract>('/contracts', params);
   },
 
   get: async (id: number): Promise<Contract> => {

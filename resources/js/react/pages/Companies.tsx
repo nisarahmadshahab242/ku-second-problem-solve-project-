@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect, type FormEvent } from "react";
+import { useState, useEffect, type FormEvent } from "react";
 import { useToast } from "../contexts/ToastContext";
 import { useI18n } from "../contexts/I18nContext";
 import { Button, Card, Input, Field, Modal, Badge, ConfirmModal, EmptyState, Select, Textarea } from "../components/ui";
@@ -22,23 +22,43 @@ export default function Companies() {
   const [companies, setCompanies] = useState<ApiCompany[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  
+  const [meta, setMeta] = useState({ page: 1, pageSize: 10, total: 0, totalPages: 1 });
+
   const [q, setQ] = useState("");
+  const [debouncedQ, setDebouncedQ] = useState("");
   const [filterType, setFilterType] = useState<"all" | CompanyType>("all");
   const [showBlacklisted, setShowBlacklisted] = useState<"all" | "yes" | "no">("all");
   const [currentPage, setCurrentPage] = useState(1);
-  const itemsPerPage = 6;
+  const [sortBy, setSortBy] = useState<string>("id");
+  const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
+  const itemsPerPage = 10;
 
   const [editing, setEditing] = useState<ApiCompany | null>(null);
   const [creating, setCreating] = useState(false);
   const [viewing, setViewing] = useState<ApiCompany | null>(null);
 
-  const fetchCompanies = async () => {
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedQ(q), 400);
+    return () => clearTimeout(t);
+  }, [q]);
+
+  const fetchCompanies = async (page = currentPage) => {
     try {
       setLoading(true);
       setError(null);
-      const data = await companiesApi.list({ q: q || undefined });
+      const { data, meta: m } = await companiesApi.listPaged({
+        page,
+        pageSize: itemsPerPage,
+        q: debouncedQ || undefined,
+        company_type: filterType !== "all" ? filterType : undefined,
+        eligibility_status: showBlacklisted === "yes" ? "blacklisted" : undefined,
+        exclude_eligibility_status: showBlacklisted === "no" ? "blacklisted" : undefined,
+        sortBy,
+        sortDir,
+      });
       setCompanies(data);
+      setMeta(m);
+      setCurrentPage(m.page);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load companies');
       console.error('Companies fetch error:', err);
@@ -48,29 +68,12 @@ export default function Companies() {
   };
 
   useEffect(() => {
-    fetchCompanies();
-  }, []);
+    fetchCompanies(1);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [debouncedQ, filterType, showBlacklisted, sortBy, sortDir]);
 
-  const filtered = useMemo(() => {
-    return companies.filter((c) => {
-      if (filterType !== "all" && c.company_type !== filterType) return false;
-      if (showBlacklisted === "yes" && c.eligibility_status !== "blacklisted") return false;
-      if (showBlacklisted === "no" && c.eligibility_status === "blacklisted") return false;
-      if (q) {
-        const s = q.toLowerCase();
-        if (!c.legal_name.toLowerCase().includes(s) && !c.registration_no.toLowerCase().includes(s) && !c.contact_person.toLowerCase().includes(s))
-          return false;
-      }
-      return true;
-    });
-  }, [companies, q, filterType, showBlacklisted]);
-
-  const totalPages = Math.ceil(filtered.length / itemsPerPage);
-  const paginatedData = filtered.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage);
-
-  useEffect(() => {
-    setCurrentPage(1);
-  }, [q, filterType, showBlacklisted]);
+  const paginatedData = companies;
+  const totalPages = meta.totalPages || 1;
 
   async function handleToggleBlacklist(c: ApiCompany, reason?: string) {
     try {
@@ -116,9 +119,9 @@ export default function Companies() {
           </Button>
         </div>
         <div className="mt-3 text-xs text-slate-500 dark:text-slate-400">
-          {lang === "en" ? `Showing <strong>${paginatedData.length}</strong> of <strong>${filtered.length}</strong> companies (Page ${currentPage} of ${totalPages})` :
-           lang === "ps" ? `ښودل <strong>${paginatedData.length}</strong> له <strong>${filtered.length}</strong> شرکتونو څخه (پاڼه ${currentPage} له ${totalPages})` :
-           `نمایش <strong>${paginatedData.length}</strong> از <strong>${filtered.length}</strong> شرکت‌ها (صفحه ${currentPage} از ${totalPages})`}
+          {lang === "en" ? `Showing <strong>${paginatedData.length}</strong> of <strong>${meta.total}</strong> companies (Page ${currentPage} of ${totalPages})` :
+           lang === "ps" ? `ښودل <strong>${paginatedData.length}</strong> له <strong>${meta.total}</strong> شرکتونو څخه (پاڼه ${currentPage} له ${totalPages})` :
+           `نمایش <strong>${paginatedData.length}</strong> از <strong>${meta.total}</strong> شرکت‌ها (صفحه ${currentPage} از ${totalPages})`}
         </div>
       </Card>
 
@@ -147,7 +150,9 @@ export default function Companies() {
             <table className="w-full text-sm">
               <thead className="bg-slate-50 border-b border-slate-200 text-xs text-slate-600 uppercase tracking-wide dark:bg-slate-900/50 dark:border-slate-700 dark:text-slate-400">
                 <tr>
-                  <th className={`${lang === "en" ? "text-left pl-24" : "text-right"} pr-4 py-3 font-semibold`}>{lang === "en" ? "Company" : lang === "ps" ? "شرکت" : "شرکت"}</th>
+                  <th className={`${lang === "en" ? "text-left pl-24" : "text-right"} pr-4 py-3 font-semibold cursor-pointer select-none`} onClick={() => { if (sortBy === "legal_name") setSortDir(d => d === "asc" ? "desc" : "asc"); else { setSortBy("legal_name"); setSortDir("asc"); } }}>
+                    {lang === "en" ? "Company" : lang === "ps" ? "شرکت" : "شرکت"}{sortBy === "legal_name" ? (sortDir === "asc" ? " ↑" : " ↓") : ""}
+                  </th>
                   <th className={`${lang === "en" ? "text-left pl-16" : "text-right"} pr-4 py-3 font-semibold`}>{lang === "en" ? "Type" : lang === "ps" ? "ډول" : "نوع"}</th>
                   <th className={`${lang === "en" ? "text-left pl-20" : "text-right"} pr-4 py-3 font-semibold`}>{lang === "en" ? "Contact" : lang === "ps" ? "اړیکیال" : "تماس"}</th>
                   <th className={`${lang === "en" ? "text-left pl-8" : "text-right"} pr-4 py-3 font-semibold`}>{lang === "en" ? "Status" : lang === "ps" ? "حالت" : "وضعیت"}</th>
@@ -207,26 +212,29 @@ export default function Companies() {
                 <Button
                   size="sm"
                   variant="secondary"
-                  onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
+                  onClick={() => fetchCompanies(Math.max(1, currentPage - 1))}
                   disabled={currentPage === 1}
                 >
                   {lang === "en" ? "Previous" : lang === "ps" ? "مخکینی" : "قبلی"}
                 </Button>
-                {Array.from({ length: totalPages }, (_, i) => i + 1).map(page => (
-                  <Button
-                    key={page}
-                    size="sm"
-                    variant={currentPage === page ? "primary" : "ghost"}
-                    onClick={() => setCurrentPage(page)}
-                    className="min-w-[32px]"
-                  >
-                    {page}
-                  </Button>
-                ))}
+                {Array.from({ length: Math.min(totalPages, 7) }, (_, i) => {
+                  const page = totalPages <= 7 ? i + 1 : currentPage <= 4 ? i + 1 : currentPage >= totalPages - 3 ? totalPages - 6 + i : currentPage - 3 + i;
+                  return (
+                    <Button
+                      key={page}
+                      size="sm"
+                      variant={currentPage === page ? "primary" : "ghost"}
+                      onClick={() => fetchCompanies(page)}
+                      className="min-w-[32px]"
+                    >
+                      {page}
+                    </Button>
+                  );
+                })}
                 <Button
                   size="sm"
                   variant="secondary"
-                  onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
+                  onClick={() => fetchCompanies(Math.min(totalPages, currentPage + 1))}
                   disabled={currentPage === totalPages}
                 >
                   {lang === "en" ? "Next" : lang === "ps" ? "راتلونکی" : "بعدی"}

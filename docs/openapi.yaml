@@ -1,0 +1,804 @@
+openapi: 3.0.3
+info:
+  title: Kabul University Procurement Management System API
+  description: |
+    REST API for the Procurement Management System.
+
+    ## Authentication
+    All endpoints under `/api/v1` (except `POST /auth/login`) require a Bearer token
+    obtained from the login endpoint. Tokens expire after 12 hours.
+
+    ## Conventions
+    - Success responses return `{ "data": ... }`.
+    - Paginated list endpoints return `{ "data": [...], "meta": { "page", "pageSize", "total", "totalPages" } }`.
+    - Errors return `{ "error": { "code": "ERROR_CODE", "message": "..." } }` with an appropriate HTTP status.
+    - Validation errors return HTTP 422 with Laravel's `errors` object.
+
+    ## Server-side table operations
+    List endpoints support: `page`, `pageSize` (max 100), `q` (full-text search),
+    `sortBy` + `sortDir` (`asc`|`desc`, whitelisted columns only), plus
+    resource-specific filters documented per endpoint.
+  version: 1.0.0
+servers:
+  - url: /api/v1
+    description: API v1
+
+tags:
+  - name: Auth
+  - name: Users
+  - name: Companies
+  - name: Contracts
+  - name: Orders
+  - name: Vendors
+  - name: Inventory
+  - name: Offices
+  - name: Procurement Forms
+  - name: Reports & System
+
+paths:
+  /auth/login:
+    post:
+      tags: [Auth]
+      summary: Login
+      description: Authenticates a user and returns a Bearer token. Rate limited to 5 requests/minute per username+IP.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password]
+              properties:
+                username: { type: string, description: Username or email }
+                password: { type: string, format: password }
+      responses:
+        '200':
+          description: Login successful
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      accessToken: { type: string }
+                      tokenType: { type: string, example: Bearer }
+                      expiresIn: { type: integer, example: 43200 }
+                      user: { $ref: '#/components/schemas/User' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /auth/logout:
+    post:
+      tags: [Auth]
+      summary: Logout (revokes current token)
+      security: [{ bearerAuth: [] }]
+      responses:
+        '204': { description: Logged out }
+
+  /auth/refresh:
+    post:
+      tags: [Auth]
+      summary: Refresh token
+      description: Revokes the current token and issues a new one. Rate limited to 30/min.
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: New token issued
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      accessToken: { type: string }
+                      tokenType: { type: string }
+                      expiresIn: { type: integer }
+
+  /me:
+    get:
+      tags: [Auth]
+      summary: Current user profile
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Current user
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: '#/components/schemas/User' }
+    patch:
+      tags: [Auth]
+      summary: Update own profile
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string, maxLength: 255 }
+                email: { type: string, format: email, nullable: true }
+      responses:
+        '200': { description: Updated user }
+        '422': { $ref: '#/components/responses/ValidationError' }
+
+  /me/change-password:
+    post:
+      tags: [Auth]
+      summary: Change own password
+      description: Requires current password; min 8 chars with upper/lowercase and a number. Revokes all sessions. Rate limited to 10/min.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [currentPassword, newPassword, newPassword_confirmation]
+              properties:
+                currentPassword: { type: string }
+                newPassword: { type: string, minLength: 8 }
+                newPassword_confirmation: { type: string }
+      responses:
+        '204': { description: Password changed }
+        '422': { description: Invalid current password or validation failure }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /system-info:
+    get:
+      tags: [Reports & System]
+      summary: System information
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: Environment/config metadata }
+
+  # ---------- Generic resource endpoints (used by the frontend tables) ----------
+  /{resource}:
+    get:
+      tags: [Companies]
+      summary: List records (generic resource endpoint)
+      description: |
+        Generic whitelisted CRUD used for `companies`, `contracts`, `orders`, `vendors`,
+        `inventory-items`, `inventory-locations`, `offices`, `office-categories`, `users`,
+        `office-items`. Supports `page`, `pageSize`, `q`, `sortBy`, `sortDir` and
+        per-resource filters (see components.schemas.ResourceFilters).
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: page, in: query, schema: { type: integer, default: 1 } }
+        - { name: pageSize, in: query, schema: { type: integer, default: 25, maximum: 100 } }
+        - { name: q, in: query, schema: { type: string }, description: Search across whitelisted columns }
+        - { name: sortBy, in: query, schema: { type: string }, description: Whitelisted column name }
+        - { name: sortDir, in: query, schema: { type: string, enum: [asc, desc], default: desc } }
+      responses:
+        '200':
+          description: Paginated records
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: array, items: { type: object } }
+                  meta: { $ref: '#/components/schemas/PaginationMeta' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [Companies]
+      summary: Create record (generic resource endpoint)
+      description: Server-side validation rules are defined per resource; see ResourceController::resources() for the authoritative field list.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: true }
+      responses:
+        '201': { description: Created record }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { description: Duplicate unique field }
+        '422': { $ref: '#/components/responses/ValidationError' }
+
+  /{resource}/{id}:
+    get:
+      tags: [Companies]
+      summary: Get single record
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: resource, in: path, required: true, schema: { type: string } }
+        - { name: id, in: path, required: true, schema: { type: integer } }
+      responses:
+        '200': { description: Record }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [Companies]
+      summary: Update record
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: resource, in: path, required: true, schema: { type: string } }
+        - { name: id, in: path, required: true, schema: { type: integer } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: true }
+      responses:
+        '200': { description: Updated record }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: Duplicate unique field }
+        '422': { $ref: '#/components/responses/ValidationError' }
+    delete:
+      tags: [Companies]
+      summary: Soft-delete record
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: resource, in: path, required: true, schema: { type: string } }
+        - { name: id, in: path, required: true, schema: { type: integer } }
+      responses:
+        '204': { description: Deleted }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /{resource}/{id}/restore:
+    post:
+      tags: [Companies]
+      summary: Restore soft-deleted record
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: resource, in: path, required: true, schema: { type: string } }
+        - { name: id, in: path, required: true, schema: { type: integer } }
+      responses:
+        '200': { description: Restored record }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /{resource}/{id}/force:
+    delete:
+      tags: [Companies]
+      summary: Permanently delete record
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: resource, in: path, required: true, schema: { type: string } }
+        - { name: id, in: path, required: true, schema: { type: integer } }
+      responses:
+        '204': { description: Permanently deleted }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /{resource}/trashed:
+    get:
+      tags: [Companies]
+      summary: List soft-deleted records
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: resource, in: path, required: true, schema: { type: string } }
+        - { name: page, in: query, schema: { type: integer, default: 1 } }
+        - { name: pageSize, in: query, schema: { type: integer, default: 25, maximum: 100 } }
+        - { name: q, in: query, schema: { type: string } }
+      responses:
+        '200': { description: Paginated trashed records }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  # ---------- Dedicated controllers ----------
+  /users:
+    get:
+      tags: [Users]
+      summary: List users (admin only, users-model)
+      description: Dedicated UserController endpoint at `/users-model` — admin role required.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: q, in: query, schema: { type: string } }
+        - { name: role, in: query, schema: { type: string } }
+        - { name: active, in: query, schema: { type: boolean } }
+        - { name: office_id, in: query, schema: { type: integer } }
+        - { name: pageSize, in: query, schema: { type: integer, default: 25, maximum: 100 } }
+        - { name: sortBy, in: query, schema: { type: string, enum: [id, username, name, email, role, active, created_at] } }
+        - { name: sortDir, in: query, schema: { type: string, enum: [asc, desc] } }
+      responses:
+        '200': { description: Paginated users }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /companies:
+    get:
+      tags: [Companies]
+      summary: List companies (dedicated controller)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: q, in: query, schema: { type: string }, description: Searches legal_name, registration_no, contact_person }
+        - { name: eligibility_status, in: query, schema: { type: string, enum: [active, suspended, blacklisted] } }
+        - { name: exclude_eligibility_status, in: query, schema: { type: string }, description: Exclude a status (e.g. blacklisted) }
+        - { name: company_type, in: query, schema: { type: string } }
+        - { name: page, in: query, schema: { type: integer, default: 1 } }
+        - { name: pageSize, in: query, schema: { type: integer, default: 25, maximum: 100 } }
+        - { name: sortBy, in: query, schema: { type: string, enum: [id, legal_name, registration_no, company_type, contact_person, eligibility_status, created_at] } }
+        - { name: sortDir, in: query, schema: { type: string, enum: [asc, desc] } }
+      responses:
+        '200': { description: Paginated companies }
+    post:
+      tags: [Companies]
+      summary: Create company
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [legal_name, company_type, registration_no, contact_person]
+              properties:
+                legal_name: { type: string, maxLength: 255 }
+                company_type: { type: string, enum: [construction, logistics, retail, services, logistics_construction, medical, equipment, other] }
+                registration_no: { type: string, maxLength: 100, description: Must be unique }
+                contact_person: { type: string, maxLength: 255 }
+                phone: { type: string, maxLength: 50, nullable: true }
+                email: { type: string, format: email, nullable: true }
+                address: { type: string, nullable: true }
+                experience: { type: string, nullable: true }
+                eligibility_status: { type: string, enum: [active, suspended, blacklisted] }
+      responses:
+        '201': { description: Company created }
+        '422': { $ref: '#/components/responses/ValidationError' }
+
+  /companies/{id}:
+    get:
+      tags: [Companies]
+      summary: Get company
+      security: [{ bearerAuth: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: integer } }]
+      responses:
+        '200': { description: Company with vendor, violations, orders, contracts }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [Companies]
+      summary: Update company
+      security: [{ bearerAuth: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: integer } }]
+      requestBody:
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: true }
+      responses:
+        '200': { description: Updated company }
+        '422': { $ref: '#/components/responses/ValidationError' }
+    delete:
+      tags: [Companies]
+      summary: Soft-delete company
+      security: [{ bearerAuth: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: integer } }]
+      responses:
+        '204': { description: Deleted }
+
+  /companies/{id}/blacklist:
+    post:
+      tags: [Companies]
+      summary: Blacklist company
+      security: [{ bearerAuth: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: integer } }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties: { reason: { type: string } }
+      responses:
+        '200': { description: Company blacklisted }
+        '422': { $ref: '#/components/responses/ValidationError' }
+
+  /companies/{id}/reinstate:
+    post:
+      tags: [Companies]
+      summary: Reinstate blacklisted company
+      security: [{ bearerAuth: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: integer } }]
+      responses:
+        '200': { description: Company reinstated }
+
+  /inventory-items-model/statistics:
+    get:
+      tags: [Inventory]
+      summary: Inventory statistics
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Counts
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      total: { type: integer }
+                      samples: { type: integer }
+                      low_stock: { type: integer }
+                      out_of_stock: { type: integer }
+
+  /inventory-items/{id}/movements:
+    post:
+      tags: [Inventory]
+      summary: Record stock movement
+      security: [{ bearerAuth: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: integer } }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [type, quantity]
+              properties:
+                type: { type: string, enum: [stock_in, stock_out, adjustment] }
+                quantity: { type: number, exclusiveMinimum: 0 }
+                reference_no: { type: string, maxLength: 100, nullable: true }
+                notes: { type: string, nullable: true }
+      responses:
+        '201': { description: Movement recorded }
+        '422': { description: Insufficient stock or validation failure }
+
+  /documents:
+    post:
+      tags: [Reports & System]
+      summary: Upload document
+      description: Multipart upload. Rate limited to 20/min. Allowed types pdf/doc/docx/xls/xlsx/csv/jpg/jpeg/png, max 25MB.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file, category]
+              properties:
+                file: { type: string, format: binary }
+                category: { type: string, maxLength: 100 }
+                entity_type: { type: string, maxLength: 100, nullable: true }
+                entity_id: { type: integer, nullable: true }
+      responses:
+        '201': { description: Document uploaded }
+        '422': { $ref: '#/components/responses/ValidationError' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /audit-logs:
+    get:
+      tags: [Reports & System]
+      summary: List audit logs (admin/auditor only)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: actor_user_id, in: query, schema: { type: integer } }
+        - { name: entity_type, in: query, schema: { type: string } }
+        - { name: action, in: query, schema: { type: string } }
+        - { name: pageSize, in: query, schema: { type: integer, default: 50, maximum: 100 } }
+      responses:
+        '200': { description: Paginated audit logs }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /reports/{code}:
+    get:
+      tags: [Reports & System]
+      summary: Report data / CSV export
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: code, in: path, required: true, schema: { type: string, enum: [contracts, orders, companies, inventory] } }
+        - { name: format, in: query, schema: { type: string, enum: [csv] } }
+      responses:
+        '200': { description: Report data or export job }
+
+  /dashboard:
+    get:
+      tags: [Reports & System]
+      summary: Dashboard statistics
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: Dashboard aggregates }
+
+  # ---------- Procurement Forms (server-side tables) ----------
+  /procurement-forms/rfq:
+    get:
+      tags: [Procurement Forms]
+      summary: List RFQ forms (paginated)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: page, in: query, schema: { type: integer, default: 1 } }
+        - { name: per_page, in: query, schema: { type: integer, default: 25, maximum: 100 } }
+        - { name: q, in: query, schema: { type: string }, description: Searches number, to_company, requesting_department, submission_office, purpose }
+        - { name: status, in: query, schema: { type: string, enum: [draft, submitted, approved] } }
+        - { name: trashed, in: query, schema: { type: boolean }, description: List soft-deleted records instead }
+        - { name: sortBy, in: query, schema: { type: string, enum: [id, number, issue_date, deadline, status, total_amount, created_at] } }
+        - { name: sortDir, in: query, schema: { type: string, enum: [asc, desc] } }
+      responses:
+        '200': { description: '{ "data": [...], "pagination": { "current_page", "last_page", "per_page", "total" } }' }
+
+  /procurement-forms/m2:
+    get:
+      tags: [Procurement Forms]
+      summary: List M-2 forms (paginated)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: page, in: query, schema: { type: integer, default: 1 } }
+        - { name: per_page, in: query, schema: { type: integer, default: 25, maximum: 100 } }
+        - { name: q, in: query, schema: { type: string }, description: Searches serial_number, requester_person, requester_branch, request_number, purchase_from, description }
+        - { name: status, in: query, schema: { type: string, enum: [draft, submitted, approved, rejected, cancelled] } }
+        - { name: trashed, in: query, schema: { type: boolean } }
+        - { name: sortBy, in: query, schema: { type: string, enum: [id, serial_number, date, request_number, total_amount, commitment_amount, status, created_at] } }
+        - { name: sortDir, in: query, schema: { type: string, enum: [asc, desc] } }
+      responses:
+        '200': { description: Paginated M-2 forms }
+
+  /procurement-forms/m3:
+    get:
+      tags: [Procurement Forms]
+      summary: List M-3 (بیع اجاره) forms (paginated)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: page, in: query, schema: { type: integer, default: 1 } }
+        - { name: per_page, in: query, schema: { type: integer, default: 25, maximum: 100 } }
+        - { name: q, in: query, schema: { type: string }, description: Searches number, ministry_organization, purchase_request_number, contractor_id_number, delivery_place }
+        - { name: status, in: query, schema: { type: string, enum: [draft, submitted, approved, rejected, cancelled] } }
+        - { name: trashed, in: query, schema: { type: boolean } }
+        - { name: sortBy, in: query, schema: { type: string, enum: [id, number, issue_date, total_rent, status, created_at] } }
+        - { name: sortDir, in: query, schema: { type: string, enum: [asc, desc] } }
+      responses:
+        '200': { description: Paginated M-3 forms }
+    post:
+      tags: [Procurement Forms]
+      summary: Create M-3 form
+      security: [{ bearerAuth: [] }]
+      responses:
+        '201': { description: Created M-3 form with items }
+        '422': { $ref: '#/components/responses/ValidationError' }
+
+  /procurement-forms/m3h:
+    get:
+      tags: [Procurement Forms]
+      summary: List M-3(H) (بیع مطلق) forms (paginated)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: page, in: query, schema: { type: integer, default: 1 } }
+        - { name: per_page, in: query, schema: { type: integer, default: 25, maximum: 100 } }
+        - { name: q, in: query, schema: { type: string } }
+        - { name: status, in: query, schema: { type: string, enum: [draft, submitted, approved, rejected, cancelled] } }
+        - { name: trashed, in: query, schema: { type: boolean } }
+        - { name: sortBy, in: query, schema: { type: string, enum: [id, order_number, issue_date, total_price, status, created_at] } }
+        - { name: sortDir, in: query, schema: { type: string, enum: [asc, desc] } }
+      responses:
+        '200': { description: Paginated M-3(H) forms }
+
+  /procurement-forms/evaluation:
+    get:
+      tags: [Procurement Forms]
+      summary: List evaluation forms (paginated)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: page, in: query, schema: { type: integer, default: 1 } }
+        - { name: per_page, in: query, schema: { type: integer, default: 25, maximum: 100 } }
+        - { name: q, in: query, schema: { type: string }, description: Searches reference_number, title }
+        - { name: status, in: query, schema: { type: string, enum: [draft, submitted, approved] } }
+        - { name: trashed, in: query, schema: { type: boolean } }
+        - { name: sortBy, in: query, schema: { type: string, enum: [id, reference_number, title, date, total_amount, status, created_at] } }
+        - { name: sortDir, in: query, schema: { type: string, enum: [asc, desc] } }
+      responses:
+        '200': { description: Paginated evaluation forms }
+
+  /procurement-forms/submissions:
+    get:
+      tags: [Procurement Forms]
+      summary: List form submissions archive (paginated)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: page, in: query, schema: { type: integer, default: 1 } }
+        - { name: per_page, in: query, schema: { type: integer, default: 25, maximum: 100 } }
+        - { name: q, in: query, schema: { type: string } }
+        - { name: status, in: query, schema: { type: string, enum: [draft, submitted, approved] } }
+        - { name: form_type, in: query, schema: { type: string, enum: [RFQ, M2, EVAL] } }
+        - { name: trashed, in: query, schema: { type: boolean } }
+        - { name: sortBy, in: query, schema: { type: string, enum: [id, submission_id, form_type, title, date, total_amount, status, created_at] } }
+        - { name: sortDir, in: query, schema: { type: string, enum: [asc, desc] } }
+      responses:
+        '200': { description: Paginated submissions }
+
+  # ---------- Procurement Workflow ----------
+  /procurement-workflow/rfq:
+    get:
+      tags: [Procurement Forms]
+      summary: List workflow RFQ forms (paginated)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: page, in: query, schema: { type: integer, default: 1 } }
+        - { name: pageSize, in: query, schema: { type: integer, default: 25, maximum: 100 } }
+        - { name: q, in: query, schema: { type: string } }
+        - { name: status, in: query, schema: { type: string } }
+        - { name: sortBy, in: query, schema: { type: string, enum: [id, number, issue_date, deadline, status, total_amount, created_at] } }
+        - { name: sortDir, in: query, schema: { type: string, enum: [asc, desc] } }
+      responses:
+        '200': { description: '{ "data": [...], "meta": { "page", "pageSize", "total", "totalPages" } }' }
+
+  /procurement-workflow/cash-po:
+    get:
+      tags: [Procurement Forms]
+      summary: List cash purchase orders م-2 (paginated)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: page, in: query, schema: { type: integer, default: 1 } }
+        - { name: pageSize, in: query, schema: { type: integer, default: 25, maximum: 100 } }
+        - { name: q, in: query, schema: { type: string } }
+        - { name: status, in: query, schema: { type: string } }
+        - { name: sortBy, in: query, schema: { type: string, enum: [id, serial_number, issue_date, committed_amount, total_amount_words, status, created_at] } }
+        - { name: sortDir, in: query, schema: { type: string, enum: [asc, desc] } }
+      responses:
+        '200': { description: Paginated cash purchase orders }
+
+  /procurement-workflow/purchase-order:
+    get:
+      tags: [Procurement Forms]
+      summary: List purchase orders م-3 (paginated)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: page, in: query, schema: { type: integer, default: 1 } }
+        - { name: pageSize, in: query, schema: { type: integer, default: 25, maximum: 100 } }
+        - { name: q, in: query, schema: { type: string } }
+        - { name: status, in: query, schema: { type: string } }
+        - { name: contract_type, in: query, schema: { type: string, enum: [absolute_sale, lease] } }
+        - { name: sortBy, in: query, schema: { type: string, enum: [id, po_number, issue_date, delivery_date, grand_total, status, created_at] } }
+        - { name: sortDir, in: query, schema: { type: string, enum: [asc, desc] } }
+      responses:
+        '200': { description: Paginated purchase orders }
+
+  /procurement-workflow/all-saved-forms:
+    get:
+      tags: [Procurement Forms]
+      summary: List all saved forms across RFQ, cash-po, purchase-order and custom forms (paginated)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: page, in: query, schema: { type: integer, default: 1 } }
+        - { name: pageSize, in: query, schema: { type: integer, default: 25, maximum: 100 } }
+        - { name: q, in: query, schema: { type: string } }
+        - { name: type, in: query, schema: { type: string }, description: rfq, cash_po, purchase_order, custom, or a custom form_type }
+        - { name: status, in: query, schema: { type: string } }
+      responses:
+        '200': { description: '{ "data": [...], "meta": { "page", "pageSize", "total", "totalPages" } }' }
+
+  /procurement-workflow/custom-forms:
+    get:
+      tags: [Procurement Forms]
+      summary: List custom saved forms (paginated)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: page, in: query, schema: { type: integer, default: 1 } }
+        - { name: pageSize, in: query, schema: { type: integer, default: 25, maximum: 100 } }
+        - { name: q, in: query, schema: { type: string } }
+      responses:
+        '200': { description: Paginated custom forms }
+
+  # ---------- Recycle Bin ----------
+  /recycle-bin:
+    get:
+      tags: [Reports & System]
+      summary: List soft-deleted records across all modules (server-side pagination)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: type, in: query, schema: { type: string, enum: [all, users, companies, contracts, orders, vendors, offices, office-categories, inventory-items, inventory-locations, rfq-form, m2-form, evaluation-form, m3-form, m3h-form] }, default: all }
+        - { name: page, in: query, schema: { type: integer, default: 1 } }
+        - { name: pageSize, in: query, schema: { type: integer, default: 25, maximum: 100 } }
+        - { name: q, in: query, schema: { type: string } }
+      responses:
+        '200': { description: '{ "data": [...], "meta": { "page", "pageSize", "total", "totalPages" } }' }
+
+  /recycle-bin/restore/{type}/{id}:
+    post:
+      tags: [Reports & System]
+      summary: Restore a soft-deleted record
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: type, in: path, required: true, schema: { type: string } }
+        - { name: id, in: path, required: true, schema: { type: integer } }
+      responses:
+        '200': { description: Item restored }
+        '422': { description: Invalid type }
+
+  /recycle-bin/force-delete/{type}/{id}:
+    delete:
+      tags: [Reports & System]
+      summary: Permanently delete a soft-deleted record
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: type, in: path, required: true, schema: { type: string } }
+        - { name: id, in: path, required: true, schema: { type: integer } }
+      responses:
+        '200': { description: Item permanently deleted }
+        '422': { description: Invalid type }
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: Token
+
+  schemas:
+    User:
+      type: object
+      properties:
+        id: { type: integer }
+        username: { type: string }
+        name: { type: string }
+        fullName: { type: string }
+        email: { type: string, nullable: true }
+        role: { type: string, enum: [admin, manager, officer, requester, evaluator, storekeeper, finance, auditor, user] }
+        active: { type: boolean }
+        office_id: { type: integer, nullable: true }
+        created_at: { type: string, format: date-time }
+
+    PaginationMeta:
+      type: object
+      properties:
+        page: { type: integer }
+        pageSize: { type: integer }
+        total: { type: integer }
+        totalPages: { type: integer }
+
+    ResourceFilters:
+      type: object
+      description: Per-resource filter parameters accepted by the generic endpoint.
+      properties:
+        status: { type: string }
+        priority: { type: string }
+        category: { type: string }
+        company_id: { type: integer }
+        office_id: { type: integer }
+        eligibility_status: { type: string }
+        verification_status: { type: string, enum: [pending, verified, rejected] }
+        item_type: { type: string }
+        condition: { type: string }
+        role: { type: string }
+        active: { type: boolean }
+        inventory_location_id: { type: integer }
+        supplier_company_id: { type: integer }
+        tier: { type: string }
+        award_id: { type: integer }
+        procurement_order_id: { type: integer }
+
+  responses:
+    ValidationError:
+      description: Validation failed (422)
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              message: { type: string }
+              errors: { type: object, additionalProperties: { type: array, items: { type: string } } }
+    Unauthorized:
+      description: Missing or invalid token (401)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Forbidden:
+      description: Insufficient role permissions (403)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    NotFound:
+      description: Resource not found (404)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    TooManyRequests:
+      description: Rate limit exceeded (429)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+
+    Error:
+      type: object
+      properties:
+        error:
+          type: object
+          properties:
+            code: { type: string }
+            message: { type: string }

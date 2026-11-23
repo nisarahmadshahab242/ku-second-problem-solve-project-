@@ -34,7 +34,6 @@ export function emptyData(): AppData {
     lineItems: [],
     formVendors: [],
     vendorQuoteLines: [],
-    comparisonResults: [],
     approvalWorkflows: [],
     formAuditLogs: [],
   };

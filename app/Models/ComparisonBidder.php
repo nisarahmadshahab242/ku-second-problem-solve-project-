@@ -37,15 +37,19 @@ class ComparisonBidder extends Model
     protected static function boot()
     {
         parent::boot();
-        
+
         static::saving(function ($bidder) {
-            // Recalculate grand total from prices
-            $bidder->grand_total = $bidder->prices()->sum('line_total');
+            // Only recalculate grand total if we have prices already saved
+            if ($bidder->exists) {
+                $bidder->grand_total = $bidder->prices()->sum('line_total');
+            }
         });
 
         static::saved(function ($bidder) {
             // Recalculate rankings when a bidder is saved
-            $bidder->comparisonSheet->calculateRankings();
+            if ($bidder->comparisonSheet) {
+                $bidder->comparisonSheet->calculateRankings();
+            }
         });
     }
 }
