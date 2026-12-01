@@ -34,3 +34,4 @@ Initial development accounts: `admin / Admin@123` and `manager / Manager@123`. C
 - Set `APP_ENV=production`, `APP_DEBUG=false`, configure a real mail provider, filesystem/object storage, cache, queue worker, scheduler, backups, and log rotation.
 - Configure CORS at the web server/proxy for the frontend origin only. Never expose `.env`, `storage`, or MySQL to the public internet.
 - Run `php artisan config:cache`, `php artisan route:cache`, and `php artisan optimize` after deployment.
+"# ku-second-problem-solve-project-" 
